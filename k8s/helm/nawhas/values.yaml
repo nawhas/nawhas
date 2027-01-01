@@ -62,7 +62,6 @@ web:
     SERVER_API_BASE_URL: http://api-nginx:80/
     APP_DOMAIN: https://nawhas.example.com
     SEARCH_HOST: https://search.nawhas.example.com
-    SENTRY_DSN: ""
   sealedEnv: {}
   resources:
     requests:
