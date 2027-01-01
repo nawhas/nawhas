@@ -41,6 +41,14 @@ spec:
             - -c
             - until nc -z postgres 5432; do echo waiting for postgres; sleep 2; done
         {{- end }}
+        {{- if .Values.api.waitForSearch }}
+        - name: wait-search
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - until nc -z search 7700; do echo waiting for search; sleep 2; done
+        {{- end }}
         - name: init-boot
           image: {{ printf "%s:%s" .Values.api.image .Values.api.tag | quote }}
           imagePullPolicy: IfNotPresent
