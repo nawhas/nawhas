@@ -1,0 +1,194 @@
+{{- if .Values.gateway.enabled }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: ListenerSet
+metadata:
+  name: nawhas
+  labels:
+    {{- include "nawhas.labels" . | nindent 4 }}
+  {{- if .Values.gateway.clusterIssuer }}
+  annotations:
+    cert-manager.io/cluster-issuer: {{ .Values.gateway.clusterIssuer | quote }}
+  {{- end }}
+spec:
+  parentRef:
+    group: {{ .Values.gateway.parentRef.group }}
+    kind: {{ .Values.gateway.parentRef.kind }}
+    name: {{ .Values.gateway.parentRef.name }}
+    namespace: {{ .Values.gateway.parentRef.namespace }}
+  listeners:
+    - name: web
+      hostname: {{ required "gateway.webHost is required" .Values.gateway.webHost | quote }}
+      port: 443
+      protocol: HTTPS
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: nawhas-web-tls
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: api
+      hostname: {{ required "gateway.apiHost is required" .Values.gateway.apiHost | quote }}
+      port: 443
+      protocol: HTTPS
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: nawhas-api-tls
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: search
+      hostname: {{ required "gateway.searchHost is required" .Values.gateway.searchHost | quote }}
+      port: 443
+      protocol: HTTPS
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: nawhas-search-tls
+      allowedRoutes:
+        namespaces:
+          from: Same
+    {{- if .Values.gateway.wwwRedirect.enabled }}
+    - name: www
+      hostname: {{ required "gateway.wwwRedirect.host is required when wwwRedirect is enabled" .Values.gateway.wwwRedirect.host | quote }}
+      port: 443
+      protocol: HTTPS
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: nawhas-www-tls
+      allowedRoutes:
+        namespaces:
+          from: Same
+    {{- end }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: nawhas-web
+  labels:
+    {{- include "nawhas.componentLabels" (dict "context" . "component" "web") | nindent 4 }}
+  {{- with .Values.gateway.webAnnotations }}
+  annotations:
+    {{- range $key, $value := . }}
+    {{ $key }}: {{ $value | quote }}
+    {{- end }}
+  {{- end }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: ListenerSet
+      name: nawhas
+      sectionName: web
+  hostnames:
+    - {{ .Values.gateway.webHost | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: web
+          port: 3000
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: nawhas-api
+  labels:
+    {{- include "nawhas.componentLabels" (dict "context" . "component" "api") | nindent 4 }}
+  {{- with .Values.gateway.apiAnnotations }}
+  annotations:
+    {{- range $key, $value := . }}
+    {{ $key }}: {{ $value | quote }}
+    {{- end }}
+  {{- end }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: ListenerSet
+      name: nawhas
+      sectionName: api
+  hostnames:
+    - {{ .Values.gateway.apiHost | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: api-nginx
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: nawhas-search
+  labels:
+    {{- include "nawhas.componentLabels" (dict "context" . "component" "search") | nindent 4 }}
+  {{- with .Values.gateway.searchAnnotations }}
+  annotations:
+    {{- range $key, $value := . }}
+    {{ $key }}: {{ $value | quote }}
+    {{- end }}
+  {{- end }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: ListenerSet
+      name: nawhas
+      sectionName: search
+  hostnames:
+    - {{ .Values.gateway.searchHost | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: search
+          port: 7700
+{{- if .Values.gateway.wwwRedirect.enabled }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: nawhas-www-redirect
+  labels:
+    {{- include "nawhas.componentLabels" (dict "context" . "component" "web") | nindent 4 }}
+  {{- with .Values.gateway.wwwAnnotations }}
+  annotations:
+    {{- range $key, $value := . }}
+    {{ $key }}: {{ $value | quote }}
+    {{- end }}
+  {{- end }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: ListenerSet
+      name: nawhas
+      sectionName: www
+  hostnames:
+    - {{ .Values.gateway.wwwRedirect.host | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: RequestRedirect
+          requestRedirect:
+            hostname: {{ .Values.gateway.webHost | quote }}
+            scheme: https
+            statusCode: 308
+{{- end }}
+{{- end }}

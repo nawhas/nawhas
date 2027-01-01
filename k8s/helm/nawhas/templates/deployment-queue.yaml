@@ -1,49 +1,70 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ .Values.queue.name }}
+  name: queue
   labels:
-    app: {{ .Values.queue.name }}
-    tier: backend
+    {{- include "nawhas.componentLabels" (dict "context" . "component" "queue") | nindent 4 }}
 spec:
   replicas: {{ .Values.queue.replicas }}
   selector:
     matchLabels:
-      app: {{ .Values.queue.name }}
-      tier: backend
+      app: queue
+      app.kubernetes.io/instance: {{ .Release.Name }}
   template:
     metadata:
       labels:
-        app: {{ .Values.queue.name }}
-        tier: backend
+        {{- include "nawhas.componentLabels" (dict "context" . "component" "queue") | nindent 8 }}
     spec:
+      initContainers:
+        - name: init-api
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - until nslookup api.$(cat /var/run/secrets/kubernetes.io/serviceaccount/namespace).svc.cluster.local; do echo waiting for api; sleep 2; done
       containers:
-        - name: {{ .Values.queue.containerName }}
-          image: {{ .Values.queue.image }}:{{ .Values.queue.tag }}
+        - name: queue
+          image: {{ printf "%s:%s" .Values.api.image .Values.api.tag | quote }}
           imagePullPolicy: IfNotPresent
-          env:
-            {{- range $key, $value := .Values.api.apiEnv }}
-            - name: {{ $key }}
-              value: {{ $value | quote }}
-            {{- end }}
           command: ['php', 'artisan', 'horizon']
-          livenessProbe:
-            exec:
-              command:
-              - php
-              - artisan
-              - healthcheck
-            initialDelaySeconds: 10
-            timeoutSeconds: 2
+          envFrom:
+            - configMapRef:
+                name: api-env-config
+            {{- if .Values.api.sealedEnv }}
+            - secretRef:
+                name: api-env
+            {{- end }}
+          {{- if .Values.api.sealedGithubPem }}
+          volumeMounts:
+            - name: github-key
+              mountPath: /var/www/api/storage/secrets
+              readOnly: true
+          {{- end }}
           readinessProbe:
             exec:
               command:
-              - php
-              - artisan
-              - healthcheck
-            initialDelaySeconds: 2
-            timeoutSeconds: 2
-      initContainers:
-        - name: init-api
-          image: busybox:1.28
-          command: ['sh', '-c', "until nslookup {{ .Values.api.containerName }}.$(cat /var/run/secrets/kubernetes.io/serviceaccount/namespace).svc.cluster.local; do echo waiting for api; sleep 2; done"]
+                - php
+                - artisan
+                - healthcheck
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            timeoutSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command:
+                - php
+                - artisan
+                - healthcheck
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            timeoutSeconds: 10
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.queue.resources | nindent 12 }}
+      {{- if .Values.api.sealedGithubPem }}
+      volumes:
+        - name: github-key
+          secret:
+            secretName: api-github-key
+      {{- end }}
