@@ -1,14 +1,14 @@
-# Production values for the initial Nawhas deployment on nawhas.cititech.tech.
-# External side effects are sandboxed until final nawhas.com cutover:
-#   - Media reads publicly from cdn2.nawhas.com; Spaces write keys are disabled.
-#   - Mail uses Laravel's log driver; GitHub issue creation and Sentry are disabled.
+# Production values for Nawhas.com on Envoy Gateway + dedicated PostgreSQL 15.
+# Secret values (APP_KEY, DB/Meilisearch credentials, Spaces keys, SendGrid SMTP,
+# GitHub App private key, Sentry DSNs) are injected as strict SealedSecrets via
+# k8s/argocd/production.yaml.
 api:
   image: nawhas/api
   tag: v7.2.2
   replicas: 1
   env:
     APP_ENV: production
-    APP_DOMAIN: nawhas.cititech.tech
+    APP_DOMAIN: nawhas.com
     DB_HOST: postgres
     DB_PORT: "5432"
     DB_USERNAME: nawhas
@@ -28,10 +28,13 @@ api:
     DO_SPACES_REGION: nyc3
     DO_SPACES_BUCKET: nawhas
     DO_SPACES_CDN_URL: https://cdn2.nawhas.com
-    DO_SPACES_KEY: readonly-disabled
-    DO_SPACES_SECRET: readonly-disabled
-    MAIL_MAILER: log
-    GITHUB_ENABLED: "false"
+    MAIL_MAILER: smtp
+    SMTP_HOST: smtp.sendgrid.net
+    SMTP_PORT: "587"
+    SMTP_ENCRYPTION: tls
+    GITHUB_ENABLED: "true"
+    GITHUB_APP_ID: "61060"
+    GITHUB_INSTALLATION_ID: "8050837"
     TELESCOPE_ENABLED: "false"
 
 web:
@@ -40,11 +43,10 @@ web:
   replicas: 1
   env:
     APP_ENV: production
-    API_BASE_URL: https://api.nawhas.cititech.tech/
+    API_BASE_URL: https://api.nawhas.com/
     SERVER_API_BASE_URL: http://api-nginx:80/
-    APP_DOMAIN: https://nawhas.cititech.tech
-    SEARCH_HOST: https://search.nawhas.cititech.tech
-    SENTRY_DSN: ""
+    APP_DOMAIN: https://nawhas.com
+    SEARCH_HOST: https://search.nawhas.com
 
 search:
   env:
@@ -73,18 +75,22 @@ postgres:
 gateway:
   enabled: true
   clusterIssuer: letsencrypt-dns01-prod
-  webHost: nawhas.cititech.tech
-  apiHost: api.nawhas.cititech.tech
-  searchHost: search.nawhas.cititech.tech
+  webHost: nawhas.com
+  apiHost: api.nawhas.com
+  searchHost: search.nawhas.com
   webAnnotations:
     cloudflare.com/dns-enabled: "true"
-    external-dns.alpha.kubernetes.io/cloudflare-proxied: "false"
+    cloudflare.com/apex-dns: "true"
+    external-dns.alpha.kubernetes.io/cloudflare-proxied: "true"
   apiAnnotations:
     cloudflare.com/dns-enabled: "true"
-    external-dns.alpha.kubernetes.io/cloudflare-proxied: "false"
+    external-dns.alpha.kubernetes.io/cloudflare-proxied: "true"
   searchAnnotations:
     cloudflare.com/dns-enabled: "true"
-    external-dns.alpha.kubernetes.io/cloudflare-proxied: "false"
+    external-dns.alpha.kubernetes.io/cloudflare-proxied: "true"
   wwwRedirect:
-    enabled: false
+    enabled: true
     host: www.nawhas.com
+  wwwAnnotations:
+    cloudflare.com/dns-enabled: "true"
+    external-dns.alpha.kubernetes.io/cloudflare-proxied: "true"
