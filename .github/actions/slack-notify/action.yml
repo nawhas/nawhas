@@ -1,0 +1,94 @@
+name: 'Slack Notify'
+description: 'Send a GitHub Actions build status message to Slack via chat.postMessage'
+inputs:
+  channel:
+    description: 'Slack channel name (e.g. deploys) or channel ID'
+    required: true
+  status:
+    description: 'Status label (e.g. STARTED, SUCCESS, FAILED)'
+    required: true
+  color:
+    description: 'Attachment color (e.g. warning, good, danger, or hex)'
+    required: false
+    default: '#cccccc'
+  slack-bot-token:
+    description: 'Slack bot OAuth token'
+    required: true
+  details:
+    description: 'Optional extra line appended to the attachment text (e.g. preview URL)'
+    required: false
+    default: ''
+runs:
+  using: 'composite'
+  steps:
+    - name: Post Slack notification
+      shell: bash
+      env:
+        SLACK_BOT_TOKEN: ${{ inputs.slack-bot-token }}
+        SLACK_CHANNEL: ${{ inputs.channel }}
+        BUILD_STATUS: ${{ inputs.status }}
+        ATTACH_COLOR: ${{ inputs.color }}
+        DETAILS: ${{ inputs.details }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        PR_TITLE: ${{ github.event.pull_request.title }}
+        PR_URL: ${{ github.event.pull_request.html_url }}
+      run: |
+        set -euo pipefail
+
+        if [ -z "${SLACK_BOT_TOKEN}" ]; then
+          echo "SLACK_BOT_TOKEN is empty; cannot post notification." >&2
+          exit 1
+        fi
+
+        case "${ATTACH_COLOR}" in
+          good) hex_color="#2eb886" ;;
+          warning) hex_color="#daa038" ;;
+          danger) hex_color="#a30200" ;;
+          *) hex_color="${ATTACH_COLOR}" ;;
+        esac
+
+        branch="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-unknown}}"
+        short_sha="${GITHUB_SHA::8}"
+        run_url="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+
+        if [ -n "${PR_NUMBER}" ]; then
+          ref_label="<${PR_URL}|PR #${PR_NUMBER}: ${PR_TITLE}> (\`${branch}\`)"
+        else
+          ref_label="\`${branch}\`"
+        fi
+
+        text="*${GITHUB_REPOSITORY}* — ${BUILD_STATUS}\n${ref_label} @ \`${short_sha}\` by ${GITHUB_ACTOR}\n<${run_url}|View workflow run>"
+        if [ -n "${DETAILS}" ]; then
+          text="${text}\n${DETAILS}"
+        fi
+
+        payload="$(jq -n \
+          --arg channel "${SLACK_CHANNEL}" \
+          --arg color "${hex_color}" \
+          --arg fallback "${GITHUB_REPOSITORY} ${BUILD_STATUS} (${branch} @ ${short_sha})" \
+          --arg text "$(printf '%b' "${text}")" \
+          '{
+            channel: $channel,
+            text: $fallback,
+            attachments: [
+              {
+                color: $color,
+                text: $text,
+                mrkdwn_in: ["text"]
+              }
+            ]
+          }')"
+
+        response="$(curl -sS -X POST "https://slack.com/api/chat.postMessage" \
+          -H "Authorization: Bearer ${SLACK_BOT_TOKEN}" \
+          -H "Content-Type: application/json; charset=utf-8" \
+          --data "${payload}")"
+
+        ok="$(jq -r '.ok // false' <<<"${response}")"
+        if [ "${ok}" != "true" ]; then
+          err="$(jq -r '.error // "unknown_error"' <<<"${response}")"
+          echo "Slack API error: ${err}" >&2
+          exit 1
+        fi
+
+        echo "Posted ${BUILD_STATUS} notification to ${SLACK_CHANNEL}."

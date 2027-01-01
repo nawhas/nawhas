@@ -2,6 +2,7 @@ api:
   image: nawhas/api
   tag: v7.2.2
   replicas: 1
+  waitForSearch: false
   env:
     APP_ENV: production
     APP_DOMAIN: nawhas.example.com

@@ -19,7 +19,7 @@ runs:
       shell: bash
       run: |
         version="dev-${SHA::8}"
-        echo "::set-output name=version::${version}"
+        echo "version=${version}" >> "$GITHUB_OUTPUT"
         echo "Version: ${version}"
       env:
         SHA: ${{ github.sha }}

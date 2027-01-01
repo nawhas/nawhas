@@ -1,0 +1,128 @@
+# Ephemeral PR preview values for Nawhas.com on talos-cluster.
+# Hostnames, image tags, and strictly scoped SealedSecrets are passed by
+# .github/actions/argocd-deploy via ArgoCD --helm-set-string parameters.
+api:
+  image: nawhas/api
+  replicas: 1
+  waitForSearch: true
+  env:
+    APP_ENV: integration
+    APP_DEBUG: "true"
+    DB_HOST: postgres
+    DB_PORT: "5432"
+    DB_USERNAME: nawhas
+    DB_DATABASE: preview_nawhas_data
+    DATA_DB_DATABASE: preview_nawhas_data
+    EVENTS_DB_DATABASE: preview_nawhas_events
+    REDIS_HOST: cache
+    REDIS_PORT: "6379"
+    CACHE_DRIVER: redis
+    SESSION_DRIVER: redis
+    QUEUE_CONNECTION: redis
+    SCOUT_DRIVER: meilisearch
+    MEILISEARCH_HOST: http://search:7700
+    FILESYSTEM_DRIVER: spaces
+    FILESYSTEM_CLOUD: spaces
+    DO_SPACES_ENDPOINT: https://53752aef9af0b5742dd785f7fabe4eef.r2.cloudflarestorage.com
+    DO_SPACES_REGION: auto
+    DO_SPACES_BUCKET: nawhas-media
+    DO_SPACES_CDN_URL: https://cdn2.nawhas.com
+    DO_SPACES_KEY: preview-readonly
+    DO_SPACES_SECRET: preview-readonly
+    MAIL_MAILER: log
+    GITHUB_ENABLED: "false"
+    TELESCOPE_ENABLED: "false"
+  resources:
+    requests:
+      cpu: 50m
+      memory: 192Mi
+    limits:
+      memory: 768Mi
+
+apiNginx:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+
+queue:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 192Mi
+    limits:
+      memory: 768Mi
+
+web:
+  image: nawhas/web
+  replicas: 1
+  env:
+    APP_ENV: integration
+    SERVER_API_BASE_URL: http://api-nginx:80/
+  resources:
+    requests:
+      cpu: 50m
+      memory: 192Mi
+    limits:
+      memory: 768Mi
+
+cache:
+  resources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+
+search:
+  env:
+    MEILI_ENV: development
+  persistence:
+    storageClassName: nfs-client-ephemeral
+    size: 1Gi
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+postgres:
+  enabled: true
+  user: nawhas
+  databases:
+    - preview_nawhas_data
+    - preview_nawhas_events
+  persistence:
+    storageClassName: nfs-client-ephemeral
+    size: 1Gi
+  backup:
+    enabled: false
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+gateway:
+  enabled: true
+  clusterIssuer: letsencrypt-dns01-prod
+  # DNS-only so multi-level api.pr-<num>.nawhas.com and search.pr-<num>.nawhas.com
+  # avoid Cloudflare's 1-level Universal SSL proxy limit while still using valid
+  # Let's Encrypt DNS-01 certs and Laravel's .<APP_DOMAIN> session cookie.
+  webAnnotations:
+    cloudflare.com/dns-enabled: "true"
+    external-dns.alpha.kubernetes.io/cloudflare-proxied: "false"
+  apiAnnotations:
+    cloudflare.com/dns-enabled: "true"
+    external-dns.alpha.kubernetes.io/cloudflare-proxied: "false"
+  searchAnnotations:
+    cloudflare.com/dns-enabled: "true"
+    external-dns.alpha.kubernetes.io/cloudflare-proxied: "false"
+  wwwRedirect:
+    enabled: false

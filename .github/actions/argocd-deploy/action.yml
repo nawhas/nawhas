@@ -1,90 +1,191 @@
-name: 'Argocd Deploy'
-description: 'Deploy via ArgoCD'
+name: 'ArgoCD Deploy'
+description: 'Deploy an ephemeral PR preview environment via ArgoCD and Helm on talos-cluster'
 inputs:
   server:
-    description: 'ArgoCD Server'
+    description: 'ArgoCD server hostname'
     required: true
-  username:
-    description: "ArgoCD Username"
+  auth-token:
+    description: 'Scoped ArgoCD project JWT token'
     required: true
-  password:
-    description: "ArgoCD Password"
+  secret-seed:
+    description: 'Seed used to deterministically derive per-PR throwaway credentials'
     required: true
-  secret-key:
-    description: "key for decryption"
-    required: true
-  environment:
-    description: "overlay name"
-    required: true
-  argocd-app-name:
-    description: "ArgoCD App Name"
+  pr-number:
+    description: 'Pull request number'
     required: true
   tag:
-    description: 'Image tag'
+    description: 'Docker image tag to deploy'
     required: true
-  base-url:
-    description: "Base URL"
+  revision:
+    description: 'Git commit SHA to deploy'
     required: true
+  cert-path:
+    description: 'Path to the cluster public SealedSecrets certificate'
+    required: false
+    default: 'k8s/helm/nawhas/sealed-secrets-cert.pem'
+outputs:
+  web-url:
+    description: 'Preview web URL'
+    value: ${{ steps.meta.outputs.web-url }}
+  api-url:
+    description: 'Preview API URL'
+    value: ${{ steps.meta.outputs.api-url }}
+  search-url:
+    description: 'Preview Meilisearch URL'
+    value: ${{ steps.meta.outputs.search-url }}
+  app-name:
+    description: 'ArgoCD application and namespace name'
+    value: ${{ steps.meta.outputs.app-name }}
 runs:
-  using: "composite"
+  using: 'composite'
   steps:
-    - name: Install ArgoCD
+    - name: Install ArgoCD CLI and kubeseal
       shell: bash
       run: |
-        curl -sSL -o argocd https://github.com/argoproj/argo-cd/releases/latest/download/argocd-linux-amd64
-        chmod +x argocd
-        sudo mv argocd /usr/local/bin/
+        set -euo pipefail
+        curl -fsSL -o /tmp/argocd https://github.com/argoproj/argo-cd/releases/download/v3.4.2/argocd-linux-amd64
+        chmod +x /tmp/argocd
+        sudo mv /tmp/argocd /usr/local/bin/argocd
 
-    - name: Set up Kubectl
-      uses: azure/setup-kubectl@v1
+        curl -fsSL -o /tmp/kubeseal.tar.gz https://github.com/bitnami/sealed-secrets/releases/download/v0.40.0/kubeseal-0.40.0-linux-amd64.tar.gz
+        tar -xzf /tmp/kubeseal.tar.gz -C /tmp kubeseal
+        sudo install -m 0755 /tmp/kubeseal /usr/local/bin/kubeseal
+        rm -f /tmp/kubeseal.tar.gz /tmp/kubeseal
 
-    - name: Login to Argo CD
+    - name: Compute preview metadata
+      id: meta
       shell: bash
-      run: argocd login $ARGOCD_SERVER --grpc-web --username $ARGOCD_USERNAME --password $ARGOCD_PASSWORD
+      env:
+        PR_NUM: ${{ inputs.pr-number }}
+      run: |
+        set -euo pipefail
+        app_name="nawhas-preview-pr-${PR_NUM}"
+        web_domain="pr-${PR_NUM}.nawhas.com"
+        api_domain="api.pr-${PR_NUM}.nawhas.com"
+        search_domain="search.pr-${PR_NUM}.nawhas.com"
+
+        {
+          echo "app-name=${app_name}"
+          echo "web-domain=${web_domain}"
+          echo "api-domain=${api_domain}"
+          echo "search-domain=${search_domain}"
+          echo "web-url=https://${web_domain}"
+          echo "api-url=https://${api_domain}"
+          echo "search-url=https://${search_domain}"
+        } >> "${GITHUB_OUTPUT}"
+
+    - name: Derive and seal per-PR credentials
+      id: secrets
+      shell: bash
+      env:
+        PR_NUM: ${{ inputs.pr-number }}
+        SECRET_SEED: ${{ inputs.secret-seed }}
+        APP_NAME: ${{ steps.meta.outputs.app-name }}
+        CERT_PATH: ${{ inputs.cert-path }}
+      run: |
+        set -euo pipefail
+
+        if [ -z "${SECRET_SEED}" ]; then
+          echo "PREVIEW_SECRET_SEED is empty; cannot derive preview credentials." >&2
+          exit 1
+        fi
+
+        if [ ! -f "${CERT_PATH}" ]; then
+          echo "SealedSecrets cert not found at ${CERT_PATH}" >&2
+          exit 1
+        fi
+
+        app_key="base64:$(printf 'pr-%s-app-key' "${PR_NUM}" | openssl dgst -sha256 -hmac "${SECRET_SEED}" -binary | base64 -w0)"
+        db_password="$(printf 'pr-%s-db-password' "${PR_NUM}" | openssl dgst -sha256 -hmac "${SECRET_SEED}" | awk '{print $NF}' | cut -c1-32)"
+        meili_key="$(printf 'pr-%s-meili-key' "${PR_NUM}" | openssl dgst -sha256 -hmac "${SECRET_SEED}" | awk '{print $NF}')"
+
+        echo "::add-mask::${app_key}"
+        echo "::add-mask::${db_password}"
+        echo "::add-mask::${meili_key}"
+
+        sealed_app_key="$(printf '%s' "${app_key}" | kubeseal --raw --from-file=/dev/stdin --cert "${CERT_PATH}" --namespace "${APP_NAME}" --name api-env | tr -d '\n')"
+        sealed_db_password="$(printf '%s' "${db_password}" | kubeseal --raw --from-file=/dev/stdin --cert "${CERT_PATH}" --namespace "${APP_NAME}" --name api-env | tr -d '\n')"
+        sealed_meili_api_key="$(printf '%s' "${meili_key}" | kubeseal --raw --from-file=/dev/stdin --cert "${CERT_PATH}" --namespace "${APP_NAME}" --name api-env | tr -d '\n')"
+        sealed_postgres_password="$(printf '%s' "${db_password}" | kubeseal --raw --from-file=/dev/stdin --cert "${CERT_PATH}" --namespace "${APP_NAME}" --name postgres-env | tr -d '\n')"
+        sealed_meili_search_key="$(printf '%s' "${meili_key}" | kubeseal --raw --from-file=/dev/stdin --cert "${CERT_PATH}" --namespace "${APP_NAME}" --name search-env | tr -d '\n')"
+
+        {
+          echo "SEALED_APP_KEY=${sealed_app_key}"
+          echo "SEALED_DB_PASSWORD=${sealed_db_password}"
+          echo "SEALED_MEILI_API_KEY=${sealed_meili_api_key}"
+          echo "SEALED_POSTGRES_PASSWORD=${sealed_postgres_password}"
+          echo "SEALED_MEILI_SEARCH_KEY=${sealed_meili_search_key}"
+        } >> "${GITHUB_ENV}"
+
+    - name: Create or update ArgoCD preview application
+      shell: bash
       env:
         ARGOCD_SERVER: ${{ inputs.server }}
-        ARGOCD_USERNAME: ${{ inputs.username }}
-        ARGOCD_PASSWORD: ${{ inputs.password }}
+        ARGOCD_AUTH_TOKEN: ${{ inputs.auth-token }}
+        APP_NAME: ${{ steps.meta.outputs.app-name }}
+        PR_NUM: ${{ inputs.pr-number }}
+        IMAGE_TAG: ${{ inputs.tag }}
+        REVISION: ${{ inputs.revision }}
+        WEB_DOMAIN: ${{ steps.meta.outputs.web-domain }}
+        API_DOMAIN: ${{ steps.meta.outputs.api-domain }}
+        SEARCH_DOMAIN: ${{ steps.meta.outputs.search-domain }}
+      run: |
+        set -euo pipefail
+        argocd app create "${APP_NAME}" \
+          --grpc-web \
+          --project nawhas \
+          --repo https://github.com/nawhas/nawhas.git \
+          --revision "${REVISION}" \
+          --path k8s/helm/nawhas \
+          --dest-server https://kubernetes.default.svc \
+          --dest-namespace "${APP_NAME}" \
+          --sync-policy automated \
+          --auto-prune \
+          --self-heal \
+          --sync-option CreateNamespace=true \
+          --sync-option ServerSideApply=true \
+          --values values-preview.yaml \
+          --helm-set-string "api.tag=${IMAGE_TAG}" \
+          --helm-set-string "web.tag=${IMAGE_TAG}" \
+          --helm-set-string "api.env.APP_DOMAIN=${WEB_DOMAIN}" \
+          --helm-set-string "api.env.SESSION_COOKIE_PREFIX=pr_${PR_NUM}_" \
+          --helm-set-string "web.env.API_BASE_URL=https://${API_DOMAIN}/" \
+          --helm-set-string "web.env.APP_DOMAIN=https://${WEB_DOMAIN}" \
+          --helm-set-string "web.env.SEARCH_HOST=https://${SEARCH_DOMAIN}" \
+          --helm-set-string "gateway.webHost=${WEB_DOMAIN}" \
+          --helm-set-string "gateway.apiHost=${API_DOMAIN}" \
+          --helm-set-string "gateway.searchHost=${SEARCH_DOMAIN}" \
+          --helm-set-string "api.sealedEnv.APP_KEY=${SEALED_APP_KEY}" \
+          --helm-set-string "api.sealedEnv.DB_PASSWORD=${SEALED_DB_PASSWORD}" \
+          --helm-set-string "api.sealedEnv.MEILISEARCH_KEY=${SEALED_MEILI_API_KEY}" \
+          --helm-set-string "postgres.sealedEnv.POSTGRES_PASSWORD=${SEALED_POSTGRES_PASSWORD}" \
+          --helm-set-string "search.sealedEnv.MEILI_MASTER_KEY=${SEALED_MEILI_SEARCH_KEY}" \
+          --upsert
 
-    - name: Define environment variables
-      shell: bash
-      run: |
-        echo "API_DOMAIN=api.${{ inputs.base-url }}" >> $GITHUB_ENV
-        echo "WEB_DOMAIN=${{ inputs.base-url }}" >> $GITHUB_ENV
-        echo "SEARCH_DOMAIN=search.${{ inputs.base-url }}" >> $GITHUB_ENV
-    
-    - name: Decrypt environment variables
-      working-directory: ./k8s/overlays/${{ inputs.environment }}/env
-      shell: bash
-      run: |
-        for env_file in api.secret.env web.secret.env search.secret.env; do
-          gpg --quiet --batch --yes --passphrase="$GPG_KEY" --output $env_file $env_file.gpg
-          prefix=$(echo $env_file | awk -F. '{print toupper($1)}')
-          while IFS= read -r line; do
-            if [[ "$line" == *=* ]]; then
-              key=${line%%=*}
-              value=${line#*=}
-              echo "::add-mask::$value"
-              echo "${prefix}_$key=$value" >> $GITHUB_ENV
-            fi
-          done < $env_file
+        argocd app sync "${APP_NAME}" --grpc-web --async || true
+
+        echo "Waiting for ${APP_NAME} to reach Synced (rev ${REVISION}) and Healthy..."
+        deadline=$(( $(date +%s) + 600 ))
+        while true; do
+          app_json="$(argocd app get "${APP_NAME}" --grpc-web -o json)"
+          sync_status="$(jq -r '.status.sync.status // "Unknown"' <<<"${app_json}")"
+          sync_rev="$(jq -r '.status.sync.revision // ""' <<<"${app_json}")"
+          health_status="$(jq -r '.status.health.status // "Unknown"' <<<"${app_json}")"
+          op_phase="$(jq -r '.status.operationState.phase // ""' <<<"${app_json}")"
+          non_healthy="$(jq -r '[.status.resources[]? | select((.health.status // "Healthy") != "Healthy") | "\(.kind)/\(.name)=\(.health.status)"] | join(", ")' <<<"${app_json}")"
+
+          echo "[$(date -u +%H:%M:%SZ)] sync=${sync_status} rev=${sync_rev:0:8} health=${health_status} op=${op_phase:-none} pending=[${non_healthy}]"
+
+          if [ "${sync_status}" = "Synced" ] && [ "${sync_rev}" = "${REVISION}" ] && [ "${health_status}" = "Healthy" ] && [ "${op_phase}" != "Running" ]; then
+            echo "${APP_NAME} is Synced and Healthy at ${REVISION}."
+            break
+          fi
+
+          if [ "$(date +%s)" -ge "${deadline}" ]; then
+            echo "Timed out waiting for ${APP_NAME} to become Synced and Healthy at ${REVISION}." >&2
+            argocd app get "${APP_NAME}" --grpc-web || true
+            exit 1
+          fi
+
+          sleep 10
         done
-      env:
-        GPG_KEY: ${{ inputs.secret-key }}
-
-    - name: create app with configs through helm
-      shell: bash
-      run: argocd app create $ARGOCD_APP_NAME --project nawhas --sync-option CreateNamespace=true --repo git@github.com:nawhas/nawhas.git --path k8s/helm/nawhas --dest-server https://kubernetes.default.svc --dest-namespace $ARGOCD_APP_NAME --revision ${{ github.head_ref }} --helm-set namespace=$ARGOCD_APP_NAME --helm-set api.image=nawhas/api --helm-set api.tag=${{ inputs.tag }} --helm-set api.apiEnv.APP_DOMAIN=$WEB_DOMAIN --helm-set api.apiEnv.APP_KEY=${{ env.API_APP_KEY }} --helm-set api.apiEnv.AWS_ACCESS_KEY_ID=${{ env.API_AWS_ACCESS_KEY_ID }} --helm-set api.apiEnv.AWS_SECRET_ACCESS_KEY=${{ env.API_AWS_SECRET_ACCESS_KEY }} --helm-set api.apiEnv.MEILISEARCH_KEY=${{ env.API_MEILISEARCH_KEY }} --helm-set search.pvcName=search-volume-v1.3.2 --helm-set search.storageClassName=nfs-client --helm-set search.env.MEILI_MASTER_KEY=${{ env.SEARCH_MEILI_MASTER_KEY }} --helm-set queue.image=nawhas/api --helm-set queue.tag=latest --helm-set web.image=nawhas/web --helm-set web.tag=${{ inputs.tag }} --helm-set web.env.API_BASE_URL=https://$API_DOMAIN/ --helm-set web.env.APP_DOMAIN=https://$WEB_DOMAIN/ --helm-set web.env.SEARCH_HOST=https://$SEARCH_DOMAIN/ --helm-set ingress.apiHost=$API_DOMAIN --helm-set ingress.webHost=$WEB_DOMAIN --helm-set ingress.searchHost=$SEARCH_DOMAIN --helm-set postgres.enabled=true --helm-set postgres.storageClassName=nfs-client --upsert
-      env:
-        ARGOCD_APP_NAME: ${{ inputs.argocd-app-name }}
-        API_DOMAIN: ${{ env.API_DOMAIN }}
-        WEB_DOMAIN: ${{ env.WEB_DOMAIN }}
-        SEARCH_DOMAIN: ${{ env.SEARCH_DOMAIN }}
-
-    - name: Sync Argo CD Application
-      shell: bash
-      run: |
-        argocd app sync $ARGOCD_APP_NAME --async --timeout 600
-        argocd app wait $ARGOCD_APP_NAME
-      env:
-        ARGOCD_APP_NAME: ${{ inputs.argocd-app-name }}
