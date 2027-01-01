@@ -162,5 +162,30 @@ runs:
           --helm-set-string "search.sealedEnv.MEILI_MASTER_KEY=${SEALED_MEILI_SEARCH_KEY}" \
           --upsert
 
-        argocd app sync "${APP_NAME}" --grpc-web --timeout 600 || true
-        argocd app wait "${APP_NAME}" --grpc-web --sync --health --timeout 600
+        argocd app sync "${APP_NAME}" --grpc-web --async || true
+
+        echo "Waiting for ${APP_NAME} to reach Synced (rev ${REVISION}) and Healthy..."
+        deadline=$(( $(date +%s) + 600 ))
+        while true; do
+          app_json="$(argocd app get "${APP_NAME}" --grpc-web -o json)"
+          sync_status="$(jq -r '.status.sync.status // "Unknown"' <<<"${app_json}")"
+          sync_rev="$(jq -r '.status.sync.revision // ""' <<<"${app_json}")"
+          health_status="$(jq -r '.status.health.status // "Unknown"' <<<"${app_json}")"
+          op_phase="$(jq -r '.status.operationState.phase // ""' <<<"${app_json}")"
+          non_healthy="$(jq -r '[.status.resources[]? | select((.health.status // "Healthy") != "Healthy") | "\(.kind)/\(.name)=\(.health.status)"] | join(", ")' <<<"${app_json}")"
+
+          echo "[$(date -u +%H:%M:%SZ)] sync=${sync_status} rev=${sync_rev:0:8} health=${health_status} op=${op_phase:-none} pending=[${non_healthy}]"
+
+          if [ "${sync_status}" = "Synced" ] && [ "${sync_rev}" = "${REVISION}" ] && [ "${health_status}" = "Healthy" ] && [ "${op_phase}" != "Running" ]; then
+            echo "${APP_NAME} is Synced and Healthy at ${REVISION}."
+            break
+          fi
+
+          if [ "$(date +%s)" -ge "${deadline}" ]; then
+            echo "Timed out waiting for ${APP_NAME} to become Synced and Healthy at ${REVISION}." >&2
+            argocd app get "${APP_NAME}" --grpc-web || true
+            exit 1
+          fi
+
+          sleep 10
+        done
