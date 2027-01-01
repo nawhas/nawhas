@@ -25,9 +25,6 @@ class AlbumEventsTest extends EventsTestCase
     #[CoversEvent('album.created')]
     public function it_can_replay_album_created_event(): void
     {
-        $firstYear = '2020';
-        $secondYear = '2021';
-
         // With no artwork
         $id = uuid();
         $properties = [
@@ -35,7 +32,7 @@ class AlbumEventsTest extends EventsTestCase
             'reciterId' => $this->reciter->id,
             'attributes' => [
                 'title' => static::faker()->name,
-                'year' => $firstYear,
+                'year' => static::faker()->year,
                 'artwork' => null,
             ]
         ];
@@ -59,7 +56,7 @@ class AlbumEventsTest extends EventsTestCase
             'reciterId' => $this->reciter->id,
             'attributes' => [
                 'title' => static::faker()->name,
-                'year' => $secondYear,
+                'year' => static::faker()->year,
                 'artwork' => static::faker()->imageUrl,
             ]
         ];
@@ -101,8 +98,7 @@ class AlbumEventsTest extends EventsTestCase
     public function it_can_replay_album_year_changed_event(): void
     {
         $album = $this->getAlbumFactory()->create($this->reciter);
-        $current = (int) $album->year;
-        $year = (string) ($current >= 2050 ? $current - 1 : $current + 1);
+        $year = static::faker()->year;
 
         $this->assertNotEquals($album->year, $year);
 

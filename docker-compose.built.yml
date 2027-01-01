@@ -6,20 +6,19 @@ services:
     build:
       context: api
       dockerfile: Dockerfile
-    env_file:
-      - ./api/.env
   queue:
     image: nawhas/api:local
     build:
       context: api
       dockerfile: Dockerfile
     env_file:
-      - ./api/.env
+      - api/.env.production
   test:
-    image: szainmehdi/php:8.1-dev-20211203
-    working_dir: /var/www/api
-    volumes:
-      - ./api:/var/www/api:delegated
+    image: nawhas/api:local-test
+    build:
+      context: api
+      dockerfile: Dockerfile
+      target: test
   web:
     image: nawhas/web:local
     build:
