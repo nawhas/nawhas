@@ -24,9 +24,9 @@ api:
     MEILISEARCH_HOST: http://search:7700
     FILESYSTEM_DRIVER: spaces
     FILESYSTEM_CLOUD: spaces
-    DO_SPACES_ENDPOINT: https://nyc3.digitaloceanspaces.com
-    DO_SPACES_REGION: nyc3
-    DO_SPACES_BUCKET: nawhas
+    DO_SPACES_ENDPOINT: https://53752aef9af0b5742dd785f7fabe4eef.r2.cloudflarestorage.com
+    DO_SPACES_REGION: auto
+    DO_SPACES_BUCKET: nawhas-media
     DO_SPACES_CDN_URL: https://cdn2.nawhas.com
     MAIL_MAILER: smtp
     SMTP_HOST: smtp.sendgrid.net
