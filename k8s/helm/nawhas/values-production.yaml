@@ -1,0 +1,90 @@
+# Production values for the initial Nawhas deployment on nawhas.cititech.tech.
+# External side effects are sandboxed until final nawhas.com cutover:
+#   - Media reads publicly from cdn2.nawhas.com; Spaces write keys are disabled.
+#   - Mail uses Laravel's log driver; GitHub issue creation and Sentry are disabled.
+api:
+  image: nawhas/api
+  tag: v7.2.2
+  replicas: 1
+  env:
+    APP_ENV: production
+    APP_DOMAIN: nawhas.cititech.tech
+    DB_HOST: postgres
+    DB_PORT: "5432"
+    DB_USERNAME: nawhas
+    DB_DATABASE: production_nawhas_data
+    DATA_DB_DATABASE: production_nawhas_data
+    EVENTS_DB_DATABASE: production_nawhas_events
+    REDIS_HOST: cache
+    REDIS_PORT: "6379"
+    CACHE_DRIVER: redis
+    SESSION_DRIVER: redis
+    QUEUE_CONNECTION: redis
+    SCOUT_DRIVER: meilisearch
+    MEILISEARCH_HOST: http://search:7700
+    FILESYSTEM_DRIVER: spaces
+    FILESYSTEM_CLOUD: spaces
+    DO_SPACES_ENDPOINT: https://nyc3.digitaloceanspaces.com
+    DO_SPACES_REGION: nyc3
+    DO_SPACES_BUCKET: nawhas
+    DO_SPACES_CDN_URL: https://cdn2.nawhas.com
+    DO_SPACES_KEY: readonly-disabled
+    DO_SPACES_SECRET: readonly-disabled
+    MAIL_MAILER: log
+    GITHUB_ENABLED: "false"
+    TELESCOPE_ENABLED: "false"
+
+web:
+  image: nawhas/web
+  tag: v7.2.2
+  replicas: 1
+  env:
+    APP_ENV: production
+    API_BASE_URL: https://api.nawhas.cititech.tech/
+    SERVER_API_BASE_URL: http://api-nginx:80/
+    APP_DOMAIN: https://nawhas.cititech.tech
+    SEARCH_HOST: https://search.nawhas.cititech.tech
+    SENTRY_DSN: ""
+
+search:
+  env:
+    MEILI_ENV: production
+  persistence:
+    storageClassName: nfs-client
+    size: 2Gi
+
+postgres:
+  enabled: true
+  user: nawhas
+  databases:
+    - production_nawhas_data
+    - production_nawhas_events
+  persistence:
+    storageClassName: nfs-client
+    size: 10Gi
+  backup:
+    enabled: true
+    schedule: "30 3 * * *"
+    timeZone: Europe/London
+    retentionDays: 14
+    storageClassName: nfs-client
+    size: 10Gi
+
+gateway:
+  enabled: true
+  clusterIssuer: letsencrypt-dns01-prod
+  webHost: nawhas.cititech.tech
+  apiHost: api.nawhas.cititech.tech
+  searchHost: search.nawhas.cititech.tech
+  webAnnotations:
+    cloudflare.com/dns-enabled: "true"
+    external-dns.alpha.kubernetes.io/cloudflare-proxied: "false"
+  apiAnnotations:
+    cloudflare.com/dns-enabled: "true"
+    external-dns.alpha.kubernetes.io/cloudflare-proxied: "false"
+  searchAnnotations:
+    cloudflare.com/dns-enabled: "true"
+    external-dns.alpha.kubernetes.io/cloudflare-proxied: "false"
+  wwwRedirect:
+    enabled: false
+    host: www.nawhas.com

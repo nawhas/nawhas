@@ -1,0 +1,91 @@
+{{- if and .Values.postgres.enabled .Values.postgres.backup.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-backups
+  labels:
+    {{- include "nawhas.componentLabels" (dict "context" . "component" "postgres-backup") | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: {{ .Values.postgres.backup.storageClassName | quote }}
+  resources:
+    requests:
+      storage: {{ .Values.postgres.backup.size | quote }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: postgres-backup
+  labels:
+    {{- include "nawhas.componentLabels" (dict "context" . "component" "postgres-backup") | nindent 4 }}
+spec:
+  schedule: {{ .Values.postgres.backup.schedule | quote }}
+  timeZone: {{ .Values.postgres.backup.timeZone | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 1800
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            {{- include "nawhas.componentLabels" (dict "context" . "component" "postgres-backup") | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          containers:
+            - name: backup
+              image: {{ printf "%s:%s" .Values.postgres.image .Values.postgres.tag | quote }}
+              imagePullPolicy: IfNotPresent
+              command:
+                - /bin/sh
+                - -ec
+              args:
+                - |
+                  umask 077
+                  stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+                  destination="/backups/$stamp"
+                  mkdir "$destination"
+                  trap 'rm -rf "$destination"' EXIT
+                  for db in $POSTGRES_BACKUP_DATABASES; do
+                    echo "Dumping database '$db'..."
+                    pg_dump --host="$PGHOST" --port="$PGPORT" --username="$PGUSER" \
+                      --dbname="$db" --format=custom --no-owner --no-acl \
+                      --file="$destination/${db}.dump"
+                    pg_restore --list "$destination/${db}.dump" >/dev/null
+                  done
+                  touch "$destination/complete"
+                  trap - EXIT
+                  find /backups -mindepth 1 -maxdepth 1 -type d -mtime +"$BACKUP_RETENTION_DAYS" -exec rm -rf {} +
+                  echo "PostgreSQL backup completed: $stamp"
+              env:
+                - name: PGHOST
+                  value: "postgres"
+                - name: PGPORT
+                  value: "5432"
+                - name: PGUSER
+                  value: {{ .Values.postgres.user | quote }}
+                - name: POSTGRES_BACKUP_DATABASES
+                  value: {{ join " " .Values.postgres.databases | quote }}
+                - name: BACKUP_RETENTION_DAYS
+                  value: {{ .Values.postgres.backup.retentionDays | quote }}
+                {{- if .Values.postgres.sealedEnv }}
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: postgres-env
+                      key: POSTGRES_PASSWORD
+                {{- end }}
+              volumeMounts:
+                - name: backups
+                  mountPath: /backups
+              resources:
+                {{- toYaml .Values.postgres.backup.resources | nindent 16 }}
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: postgres-backups
+{{- end }}

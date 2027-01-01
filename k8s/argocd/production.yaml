@@ -1,0 +1,44 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: prod-nawhas
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: nawhas
+  source:
+    repoURL: https://github.com/nawhas/nawhas.git
+    targetRevision: master
+    path: k8s/helm/nawhas
+    helm:
+      releaseName: nawhas
+      valueFiles:
+        - values-production.yaml
+      valuesObject:
+        api:
+          sealedEnv:
+            APP_KEY: "AgB8lvQ8utesCtqJpm5vjjVbaq+8EuTGPeF3ea3WtwBBpTUPkb/gQYDaNLtr7M9eFfdx95DqrtsCch7mxOwqhYqJ//+P0AOV8IdBtKHlxqxbRHDEx3Rc44X9b9L4uwdFLXR6dkXqCcS3FC9cO3zDnDSZ2m1frCBAr/8zaGbKFbIGvUTKP2+dmgJLnvi/4HV/1AbHV0IIjoqs4osJbuItUPeb6FykN5n21yt7Aopy6CdecqQYfH9j4VAKZp3woTXBu9jD8EdX4V1EIyS/EaEQlsFVSec1WxpU2PKTF0t4L7yZbbCQTQhTIsQo8odG6236U39/9NtxqzAV74rArnDlemWD5aue0Q8edq8BlF5dKANgUvv8waw/NuWMqPC4Cf8EpQiOW4CSntDMIfdCUfzVZ80/X5wfdz6ZxqTlQDd7lt5MB23SCoDLvaWbP2xWwzlPsZpUiaVeq+8a6gHD2s+zaJ0rSrapVSNYlwkbxNOG5vqiSRw5tsEsg0Q0qmlJCwOJ0C7XD9fyz0ipOW8ck/4+TjvU80Dyt15L56BAbx1Zg2kmX0zvFmqXBZUAOjJTQmzpINaXkXmH3IjNE3YirRU1iIuVD8mtkaKQ1q1T8BkobjNSTZ4UjPDXBMrx3wzV95aZ3m5W1gKviq0VoEKQOs/kOWgbYUVKpXuERx09xr8MeDG9Uk5G0gQEVMTbTQz8rHLaeH58yXbXda+++1l46hEA/4x5o/X/YJjTjlkvsoShjGQqmlvklBVJLNiM9I8OKtzLTAg5+hE="
+            DB_PASSWORD: "AgAhJVuoqqh3YK7Pr6c/4KgNkQMeqMA5ypyC9UzwcywnuDEGQFEAk/p8kyfI1BCg9qWI2GwsCgXp7bTv8Vam2z0UNcmxE2IveYUI+riFtV+KWmq6WbfFgQSMXNH06ehdFsROMCdNZC8Ozhi/MGtUExwtDz8WXnQLfvPggF2WTEnEUI1HxbsyxfupwrolgvFJlRbslI8wAHuUxw1juAWOdON8dKM8RQioGsDn6KIOwPPUkVm4IxaYhF8bVbJczYeVuUVCvjwEgHx9q7l5YbEL8OeDxkwAiy+DhfKjUmQS4eSJiVqRBwuFpWf7tdr/HwCSLey/vGOH0bu4MZL1cxD5jP5Cm6tSoDSPIAd4nCV3kC0bJ4h7ikwsXzk5OQf611uXjCN2Qc5xZE6A0oL9ActasdJNlmEP79YMqsPYhL8vyC68ZcnxVOo3BozGJsAq+o0gRdCtTnGKjSY/4uMTVMjzbvPXKMJw5do1F9CFO4F3u4JpVIxy5Nxvb8MGnytWiyBvwKoZ6CAkMwizOUVPum+INgDxjmoxED/MLVXWbb6+OJNSAbVvUcv/aB2GW9ejiTSpIu7NkyLyrvG9VwTq6TLi/BVOf4hnVDNMcEXIsLm9bpnt8+Kjw07VP3aGHVg6E26pbt9BCN600EfZm/iSBSsArW8cE3hnZQ+H92Nr62g0+TdsugsULLK9LTwnrCeqjjRBPv0WKSYiJmM+JvvIzZBjQfVMvkUH/15IE6O+XDacCaNn7U/+7gMyM8kU6jXZn0Y81YE="
+            MEILISEARCH_KEY: "AgDNiIZ5P0KkbalLX7fzMKsXsDHG9H56kfd7umuMxJjWH2dwN1c3nry0Ec780Wkobw6Jq04lLliFJ91XbBwxHfJgXwwD1wL8a3AZd8f4t/GtBxRAMdR/LoDEatfPxV9mqEuu1QbOUfi61NalPXj+SnLgFVQ3ObmVR8CY6uYu/+j/zzVsMXeUThkFX1FQoEJHLoMuJZ1eX/QmzINIvC/FCwCB77obZSxzyJCSkAqawUV7ZIrrZy93OVkHu9/E/w7k2JUvl+etkagD+QfuDvpdYtXXeTcxLhYI94bQZSrtZWea+kOE3/5oowrs/WQSZVzqANawW4KJTEG/M6l9qXf7f/v2poxbkAHM9x7RR2cXZ5WZ4Z/1WkyZo5I0jr5qitqug4Q765vCA7HDCqH9iasAPbr2vV+cORU1yJ8ObrPIyewe/QeZpQrUWTMpALiDcjMkFOFhaYHMG652yTqHGm1aN9GFtsnlq+3Q4tJW0rgHFLkXRM/W/DEMmiIaxtHadJ9IKXn8/nfYlO2TZLJ0uI0nW1HSDjbsHXae79HmqKndm+9OGOH0sL/E2J79DHF2g2kjeiZDquWks9Acnne/UxFY/C1N18T2vgrCgBq+eI13tFZLREIMLRqLkXtrwCiqlU9c7p4Vw2BNZg+K1g9kqXtkNNb3sWo/5/wWLMr2fGHFvrrOes8dM3EEp67ILXEyIcdlclsEN34be7tRW6MvurSZN8iVX1DXWwJlyK+8Qwf5JgxR0jbkrYAwciFhA9eZ+MX15cE="
+        search:
+          sealedEnv:
+            MEILI_MASTER_KEY: "AgBLNHO7XgZc5PhhZ076HBrYAYQ0RxXzthbyLFsfKCGLwkMvN7SveZNgfBal3sEvJxh5wdiLWkEV07MZF0vOkKzZ3opH72dWWmE2eiV583qpNXf/LUpj86hqP3fQZK0Ky/4Ex9L+iMKIcvhoWvK4SDEEuZJWHrUsR/8fRgu5WFkg/PAANBPMknzvxzNNL2+Ju21iTrpQzjzoEMcKL+lESB8GsL+QN/5JVvV4uOoLMmew01N5G9a8JMfJFHradv/N7nA7Ld0GcK0V3gbwCk01ew5hav+hpcQ8jhi44+XVQChg26QqoB279k6tbix0T4nbEZG3MDD7bRskyrKKWzr+Z2G5NbZT4lHQFJuCGRkZ5rgIFd1QZWkuYlx4C8EHBIbBeHjCW0jr6UPZaYnADkhEKRkeGztX1gf8ptBqfGSAWReBecPPUlwx4itFKueJcNPKcT8qtN5iCFFi71mYEZ2VNSdxgf6x7H+kl247OxKIhsfdjkxuSPqZt/9UFenFO3pI+xNAUzUPlOnywmUIPPbpvzD4+AFO0zsEVKbDW+8Z0dL88+h1p0+6RocnvhToXz3p+o6nmP2JeoTMKD5/SrUx5YD2usn9Q2kye++ay08mwsivdNYBPrfIJx7DiKOsmi4l2CzapEYO4rAlNo4VfmBErG4AU7KoB6Y2NhXonrvxasSHdFUNHknhgIm0ikxmd4izHjY8DOJ2cFdyLkL8/2UVEXmYoUopPJjC+40l1vKiYnJY87Y0kgwG+AyZLn6jatTaQGA="
+        postgres:
+          sealedEnv:
+            POSTGRES_PASSWORD: "AgC2FzTQAHrQUj7OseWY1510HcoamCxj8blV4m8RRRzaIYXzL0qS1U3LxFB8eqvYtNwULY7grvc+m+2kIWKLiPWAzr74lj3vGQTYFIeftFJWE5z5QJ881Xf7eeLjxsIsSFWrDkQbvkS2ZfQ+6C5fghEkaxWcTNDzymyjCRX82XfD5ft7aKHmIKP308UXBMbN1RKkef1K+0BRaCWk6Se6F5CwTDVGax0k599LP1OIng2iAlqY+o2S+1NDXgHnxl5ke6oi+Aa6Lu0KybKVStJ51VANPbMXGFiygXTnfjHJOrOYjkIegaeZDWzHNd2NUsEVOnm4aXDqXaj+O1WsN8Z4eF33kJpgnetbRGspSPn7NriPpLf1jg/XwnOsOd0xD22dCbPJKNiO1thhgrf4sIeczjbSm53glhn/L63UZ5eax7qSeBgHCPwH5OSRPYoNSZpR2mSPsA3cAth5E6WYTc5ES3ol0NefWa50jkXijbu+PuJLsuLceyfeC974Px1omg50c7UH9jaD54K/AExUyuKq2ce6sgqbpntd5IGAVZo02fsEcyCeGLlNL2Yyt9E+D7SYH1BFwOAFEYDkppYtww0BZqiUmCZGcYByCH+CZrClboB4lZltc5mcT0zOYikVayqgEjmpAXrHh3T5xpW+aYsfqcrUw1cnImz7VkvrkRLId8i6v6TEMRiSeozkH7hPd41uZfIBCJtzPZwMDKHlsBuE7YVOBX8QBO/GK5n+CYkeOv2gKT9GewhYbV+lm1qWI7F1HHw="
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: prod-nawhas
+  ignoreDifferences:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      jqPathExpressions:
+        - '.metadata.annotations."external-dns.alpha.kubernetes.io/target"'
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - RespectIgnoreDifferences=true

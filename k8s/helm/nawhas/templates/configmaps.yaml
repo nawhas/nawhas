@@ -1,0 +1,75 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nginx-config
+  labels:
+    {{- include "nawhas.componentLabels" (dict "context" . "component" "api-nginx") | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+data:
+  nginx.conf: |-
+    {{- .Files.Get "configs/nginx.conf" | nindent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: api-env-config
+  labels:
+    {{- include "nawhas.componentLabels" (dict "context" . "component" "api") | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+data:
+  {{- range $key, $value := .Values.api.env }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: web-env-config
+  labels:
+    {{- include "nawhas.componentLabels" (dict "context" . "component" "web") | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+data:
+  {{- range $key, $value := .Values.web.env }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: search-env-config
+  labels:
+    {{- include "nawhas.componentLabels" (dict "context" . "component" "search") | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+data:
+  {{- range $key, $value := .Values.search.env }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}
+{{- if .Values.postgres.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+  labels:
+    {{- include "nawhas.componentLabels" (dict "context" . "component" "postgres") | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+data:
+  01-create-databases.sh: |-
+    #!/bin/sh
+    set -eu
+
+    if [ -n "${POSTGRES_EXTRA_DATABASES:-}" ]; then
+      for db in $POSTGRES_EXTRA_DATABASES; do
+        echo "Ensuring database '$db' exists..."
+        psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres -v db="$db" -v owner="$POSTGRES_USER" <<'EOSQL'
+    SELECT format('CREATE DATABASE %I OWNER %I', :'db', :'owner')
+    WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'db')\gexec
+    EOSQL
+      done
+    fi
+{{- end }}
