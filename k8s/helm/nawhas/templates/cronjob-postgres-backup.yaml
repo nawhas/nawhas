@@ -36,6 +36,114 @@ spec:
         spec:
           restartPolicy: Never
           automountServiceAccountToken: false
+          {{- if .Values.postgres.backup.offsite.enabled }}
+          initContainers:
+            - name: backup
+              image: {{ printf "%s:%s" .Values.postgres.image .Values.postgres.tag | quote }}
+              imagePullPolicy: IfNotPresent
+              command:
+                - /bin/sh
+                - -ec
+              args:
+                - |
+                  umask 077
+                  stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+                  destination="/backups/$stamp"
+                  mkdir "$destination"
+                  trap 'rm -rf "$destination"' EXIT
+                  for db in $POSTGRES_BACKUP_DATABASES; do
+                    echo "Dumping database '$db'..."
+                    pg_dump --host="$PGHOST" --port="$PGPORT" --username="$PGUSER" \
+                      --dbname="$db" --format=custom --no-owner --no-acl \
+                      --file="$destination/${db}.dump"
+                    pg_restore --list "$destination/${db}.dump" >/dev/null
+                  done
+                  touch "$destination/complete"
+                  printf '%s\n' "$stamp" > /run/backup/stamp
+                  trap - EXIT
+                  find /backups -mindepth 1 -maxdepth 1 -type d -mtime +"$BACKUP_RETENTION_DAYS" -exec rm -rf {} +
+                  echo "PostgreSQL backup completed: $stamp"
+              env:
+                - name: PGHOST
+                  value: "postgres"
+                - name: PGPORT
+                  value: "5432"
+                - name: PGUSER
+                  value: {{ .Values.postgres.user | quote }}
+                - name: POSTGRES_BACKUP_DATABASES
+                  value: {{ join " " .Values.postgres.databases | quote }}
+                - name: BACKUP_RETENTION_DAYS
+                  value: {{ .Values.postgres.backup.retentionDays | quote }}
+                {{- if .Values.postgres.sealedEnv }}
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: postgres-env
+                      key: POSTGRES_PASSWORD
+                {{- end }}
+              volumeMounts:
+                - name: backups
+                  mountPath: /backups
+                - name: backup-meta
+                  mountPath: /run/backup
+              resources:
+                {{- toYaml .Values.postgres.backup.resources | nindent 16 }}
+          containers:
+            - name: upload-r2
+              image: {{ printf "%s:%s" .Values.postgres.backup.offsite.image .Values.postgres.backup.offsite.tag | quote }}
+              imagePullPolicy: IfNotPresent
+              command:
+                - /bin/sh
+                - -ec
+              args:
+                - |
+                  stamp="$(cat /run/backup/stamp)"
+                  target="r2:${R2_BUCKET}/${R2_PREFIX:+${R2_PREFIX}/}${stamp}"
+                  echo "Uploading PostgreSQL backup '$stamp' to '$target'..."
+                  rclone copy "/backups/$stamp" "$target" --config /dev/null --s3-no-check-bucket --stats-one-line -v
+                  rclone ls "$target" --config /dev/null --s3-no-check-bucket
+                  echo "Off-site R2 upload completed: $target"
+              env:
+                - name: RCLONE_CONFIG_R2_TYPE
+                  value: "s3"
+                - name: RCLONE_CONFIG_R2_PROVIDER
+                  value: {{ .Values.postgres.backup.offsite.provider | quote }}
+                - name: RCLONE_CONFIG_R2_ENDPOINT
+                  value: {{ .Values.postgres.backup.offsite.endpoint | quote }}
+                - name: RCLONE_CONFIG_R2_NO_CHECK_BUCKET
+                  value: "true"
+                - name: R2_BUCKET
+                  value: {{ .Values.postgres.backup.offsite.bucket | quote }}
+                - name: R2_PREFIX
+                  value: {{ .Values.postgres.backup.offsite.prefix | quote }}
+                {{- if .Values.postgres.backup.offsite.sealedEnv }}
+                - name: RCLONE_CONFIG_R2_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: postgres-backup-r2
+                      key: R2_ACCESS_KEY_ID
+                - name: RCLONE_CONFIG_R2_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: postgres-backup-r2
+                      key: R2_SECRET_ACCESS_KEY
+                {{- end }}
+              volumeMounts:
+                - name: backups
+                  mountPath: /backups
+                  readOnly: true
+                - name: backup-meta
+                  mountPath: /run/backup
+                  readOnly: true
+              resources:
+                {{- toYaml .Values.postgres.backup.offsite.resources | nindent 16 }}
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: postgres-backups
+            - name: backup-meta
+              emptyDir: {}
+          {{- else }}
           containers:
             - name: backup
               image: {{ printf "%s:%s" .Values.postgres.image .Values.postgres.tag | quote }}
@@ -88,4 +196,5 @@ spec:
             - name: backups
               persistentVolumeClaim:
                 claimName: postgres-backups
+          {{- end }}
 {{- end }}

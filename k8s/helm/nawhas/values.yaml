@@ -128,6 +128,22 @@ postgres:
       limits:
         cpu: "1"
         memory: 256Mi
+    offsite:
+      enabled: false
+      image: rclone/rclone
+      tag: "1.76.1"
+      provider: Cloudflare
+      endpoint: ""
+      bucket: ""
+      prefix: ""
+      sealedEnv: {}
+      resources:
+        requests:
+          cpu: 25m
+          memory: 64Mi
+        limits:
+          cpu: 500m
+          memory: 256Mi
 
 gateway:
   enabled: false

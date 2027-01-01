@@ -71,6 +71,12 @@ postgres:
     retentionDays: 14
     storageClassName: nfs-client
     size: 10Gi
+    offsite:
+      enabled: true
+      provider: Cloudflare
+      endpoint: https://53752aef9af0b5742dd785f7fabe4eef.r2.cloudflarestorage.com
+      bucket: nawhas-backups
+      prefix: prod-nawhas
 
 gateway:
   enabled: true
