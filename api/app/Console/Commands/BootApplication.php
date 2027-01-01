@@ -29,10 +29,8 @@ class BootApplication extends Command
             'migrate:all',
             $this->mergeWhen($app->environment('integration', 'dusk'), [
                 'search:setup',
-            ]),
-            $this->mergeWhen($app->environment('integration'), [
                 'db:seed',
-            ])
+            ]),
         ];
 
         try {
