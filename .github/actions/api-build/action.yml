@@ -1,14 +1,15 @@
 name: 'Build API Image'
 description: 'Build a Docker image for the Laravel backend'
 inputs:
-  docker-username:
-    description: 'Docker username'
+  registry-token:
+    description: 'GHCR token (e.g. GITHUB_TOKEN)'
     required: true
-  docker-password:
-    description: 'Docker password'
-    required: true
+  push:
+    description: 'Whether to push the built image (true/false)'
+    required: false
+    default: 'true'
   extra-tags:
-    description: 'Additional tags (e.g. nawhas/api:staging)'
+    description: 'Additional tags (e.g. ghcr.io/nawhas/api:staging)'
     required: false
     default: ''
 runs:
@@ -22,18 +23,18 @@ runs:
         echo "version=${version}" >> "$GITHUB_OUTPUT"
         echo "Version: ${version}"
       env:
-        SHA: ${{ github.sha }}
+        SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         EVENT_PATH: ${{ github.event_path }}
 
     - name: Build Image
       uses: ./.github/actions/docker-build-and-push
       with:
-        docker-username: ${{ inputs.docker-username }}
-        docker-password: ${{ inputs.docker-password }}
+        password: ${{ inputs.registry-token }}
+        push: ${{ inputs.push }}
         build-args: |
-          GITHUB_SHA=${{ github.sha }}
+          GITHUB_SHA=${{ github.event.pull_request.head.sha || github.sha }}
         context: ./api
-        image: nawhas/api
+        image: ghcr.io/nawhas/api
         tags: |
-          nawhas/api:${{ steps.environment.outputs.version }}
+          ghcr.io/nawhas/api:${{ steps.environment.outputs.version }}
           ${{ inputs.extra-tags }}
