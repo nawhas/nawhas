@@ -12,6 +12,10 @@ inputs:
     description: 'Additional tags (e.g. ghcr.io/nawhas/api:staging)'
     required: false
     default: ''
+  git-sha:
+    description: 'Override git SHA used for image version tag and GITHUB_SHA build arg'
+    required: false
+    default: ''
 runs:
   using: "composite"
   steps:
@@ -23,7 +27,7 @@ runs:
         echo "version=${version}" >> "$GITHUB_OUTPUT"
         echo "Version: ${version}"
       env:
-        SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        SHA: ${{ inputs.git-sha || github.event.pull_request.head.sha || github.sha }}
         EVENT_PATH: ${{ github.event_path }}
 
     - name: Build Image
@@ -32,7 +36,7 @@ runs:
         password: ${{ inputs.registry-token }}
         push: ${{ inputs.push }}
         build-args: |
-          GITHUB_SHA=${{ github.event.pull_request.head.sha || github.sha }}
+          GITHUB_SHA=${{ inputs.git-sha || github.event.pull_request.head.sha || github.sha }}
         context: ./api
         image: ghcr.io/nawhas/api
         tags: |
