@@ -225,12 +225,22 @@ jobs:
           chart_dir = Path(sys.argv[1])
           tag = sys.argv[2]
 
+          def deep_merge(base, override):
+              for k, v in override.items():
+                  if isinstance(v, dict) and isinstance(base.get(k), dict):
+                      deep_merge(base[k], v)
+                  else:
+                      base[k] = v
+              return base
+
           values_path = chart_dir / "values.yaml"
           values = yaml.safe_load(values_path.read_text())
-          values.setdefault("api", {})["image"] = "ghcr.io/nawhas/api"
-          values["api"]["tag"] = tag
-          values.setdefault("web", {})["image"] = "ghcr.io/nawhas/web"
-          values["web"]["tag"] = tag
+          prod = yaml.safe_load((chart_dir / "values-production.yaml").read_text())
+          deep_merge(values, prod)
+          deep_merge(values, {
+              "api": {"image": "ghcr.io/nawhas/api", "tag": tag},
+              "web": {"image": "ghcr.io/nawhas/web", "tag": tag},
+          })
 
           values_path.write_text(yaml.safe_dump(values, sort_keys=False))
           PY
