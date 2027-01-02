@@ -4,3 +4,5 @@ description: Nawhas.com API, queue worker, web frontend, search, cache, and Post
 type: application
 version: 2.0.0
 appVersion: "7.2.2"
+annotations:
+  org.opencontainers.image.source: https://github.com/nawhas/nawhas

@@ -10,3 +10,10 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | 
 app: {{ .component }}
 app.kubernetes.io/component: {{ .component }}
 {{- end -}}
+
+{{- define "nawhas.stableComponentLabels" -}}
+app.kubernetes.io/name: {{ .context.Chart.Name }}
+app.kubernetes.io/instance: {{ .context.Release.Name }}
+app: {{ .component }}
+app.kubernetes.io/component: {{ .component }}
+{{- end -}}

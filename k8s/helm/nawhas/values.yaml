@@ -1,5 +1,8 @@
+# Non-empty only for ephemeral PR previews when *.sealedEnv and *.existingSecret are empty.
+previewSecretSeed: ""
+
 api:
-  image: nawhas/api
+  image: ghcr.io/nawhas/api
   tag: v7.2.2
   replicas: 1
   waitForSearch: false
@@ -25,7 +28,9 @@ api:
     GITHUB_ENABLED: "false"
     TELESCOPE_ENABLED: "false"
   sealedEnv: {}
+  existingSecret: ""
   sealedGithubPem: ""
+  existingGithubKeySecret: ""
   resources:
     requests:
       cpu: 100m
@@ -54,7 +59,7 @@ queue:
       memory: 1Gi
 
 web:
-  image: nawhas/web
+  image: ghcr.io/nawhas/web
   tag: v7.2.2
   replicas: 1
   env:
@@ -64,6 +69,7 @@ web:
     APP_DOMAIN: https://nawhas.example.com
     SEARCH_HOST: https://search.nawhas.example.com
   sealedEnv: {}
+  existingSecret: ""
   resources:
     requests:
       cpu: 100m
@@ -87,6 +93,7 @@ search:
   env:
     MEILI_ENV: production
   sealedEnv: {}
+  existingSecret: ""
   persistence:
     storageClassName: ""
     size: 2Gi
@@ -106,9 +113,12 @@ postgres:
     - nawhas_data
     - nawhas_events
   sealedEnv: {}
+  existingSecret: ""
   persistence:
     storageClassName: ""
     size: 10Gi
+    deleteOnUninstall: false
+    includeChartLabelOnPvc: false
   resources:
     requests:
       cpu: 100m
@@ -138,6 +148,7 @@ postgres:
       bucket: ""
       prefix: ""
       sealedEnv: {}
+      existingSecret: ""
       resources:
         requests:
           cpu: 25m

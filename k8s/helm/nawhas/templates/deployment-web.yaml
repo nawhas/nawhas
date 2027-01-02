@@ -29,6 +29,8 @@ spec:
       app.kubernetes.io/instance: {{ .Release.Name }}
   template:
     metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmaps.yaml") . | sha256sum }}
       labels:
         {{- include "nawhas.componentLabels" (dict "context" . "component" "web") | nindent 8 }}
     spec:
@@ -43,9 +45,9 @@ spec:
           envFrom:
             - configMapRef:
                 name: web-env-config
-            {{- if .Values.web.sealedEnv }}
+            {{- if or .Values.web.sealedEnv .Values.web.existingSecret }}
             - secretRef:
-                name: web-env
+                name: {{ .Values.web.existingSecret | default "web-env" | quote }}
             {{- end }}
           readinessProbe:
             httpGet:

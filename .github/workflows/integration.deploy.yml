@@ -232,71 +232,104 @@ jobs:
           path: api/storage/logs/queues.log
 
   ################################################################
-  # Deploy Integration Environment
+  # Publish Preview OCI Helm Chart (reconciled by Flux)
   ################################################################
   deploy:
-    name: Deploy Integration Environment
+    name: Publish Preview Chart
     runs-on: ubuntu-latest
     needs: [setup, lint_web, build_web, build_api, test_api]
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'preview')
     outputs:
-      web_url: ${{ steps.deploy.outputs.web-url }}
+      web_url: ${{ steps.publish.outputs.web-url }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Deploy
-        id: deploy
-        uses: ./.github/actions/argocd-deploy
-        with:
-          server: ${{ secrets.ARGOCD_SERVER }}
-          auth-token: ${{ secrets.ARGOCD_PREVIEW_TOKEN }}
-          secret-seed: ${{ secrets.PREVIEW_SECRET_SEED }}
-          pr-number: ${{ github.event.pull_request.number }}
-          tag: pr-${{ github.event.pull_request.number }}-${{ needs.setup.outputs.short_sha }}
-          revision: ${{ github.event.pull_request.head.sha }}
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
 
-      - name: Post Preview Link on PR
-        if: success()
+      - name: Package and push preview OCI chart to GHCR
+        id: publish
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
           PR_NUM: ${{ github.event.pull_request.number }}
-          WEB_URL: ${{ steps.deploy.outputs.web-url }}
-          API_URL: ${{ steps.deploy.outputs.api-url }}
-          SEARCH_URL: ${{ steps.deploy.outputs.search-url }}
-          APP_NAME: ${{ steps.deploy.outputs.app-name }}
           SHORT_SHA: ${{ needs.setup.outputs.short_sha }}
-          IMAGE_TAG: pr-${{ github.event.pull_request.number }}-${{ needs.setup.outputs.short_sha }}
         run: |
           set -euo pipefail
-          marker="<!-- nawhas-preview-comment -->"
-          body="$(cat <<EOF
-          ${marker}
-          ### PR Preview Environment Ready
 
-          - **Web:** ${WEB_URL}
-          - **API:** ${API_URL}
-          - **Search:** ${SEARCH_URL}
-          - **Commit:** \`${SHORT_SHA}\` (image tag \`${IMAGE_TAG}\`, ArgoCD app \`${APP_NAME}\`)
-          - **Seeded accounts:** \`moderator@nawhas.com\` / \`contributor@nawhas.com\` (password: \`secret\`)
-          - **Media CDN:** read-only via \`https://cdn2.nawhas.com\` (uploads disabled in preview)
-
-          _Remove the \`preview\` label or close this PR to tear down the environment._
-          EOF
-          )"
-
-          comment_id="$(gh api "repos/${REPO}/issues/${PR_NUM}/comments" --paginate \
-            --jq ".[] | select(.body | contains(\"${marker}\")) | .id" | head -n 1 || true)"
-
-          if [ -n "${comment_id}" ]; then
-            gh api -X PATCH "repos/${REPO}/issues/comments/${comment_id}" -f body="${body}" >/dev/null
-            echo "Updated preview comment ${comment_id}."
-          else
-            gh api -X POST "repos/${REPO}/issues/${PR_NUM}/comments" -f body="${body}" >/dev/null
-            echo "Posted new preview comment."
+          if ! python3 -c "import yaml" >/dev/null 2>&1; then
+            pip3 install --quiet pyyaml
           fi
+
+          chart_version="0.0.0-pr-${PR_NUM}-${SHORT_SHA}"
+          image_tag="pr-${PR_NUM}-${SHORT_SHA}"
+          web_domain="pr-${PR_NUM}.nawhas.com"
+          api_domain="api.pr-${PR_NUM}.nawhas.com"
+          search_domain="search.pr-${PR_NUM}.nawhas.com"
+
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "${tmp_dir}"' EXIT
+          cp -r k8s/helm/nawhas "${tmp_dir}/nawhas"
+
+          python3 - "${tmp_dir}/nawhas" "${PR_NUM}" "${image_tag}" "${web_domain}" "${api_domain}" "${search_domain}" <<'PY'
+          import sys, yaml
+          from pathlib import Path
+
+          chart_dir = Path(sys.argv[1])
+          pr_num, image_tag, web_domain, api_domain, search_domain = sys.argv[2:7]
+
+          def deep_merge(base, override):
+              for k, v in override.items():
+                  if isinstance(v, dict) and isinstance(base.get(k), dict):
+                      deep_merge(base[k], v)
+                  else:
+                      base[k] = v
+              return base
+
+          values = yaml.safe_load((chart_dir / "values.yaml").read_text())
+          preview = yaml.safe_load((chart_dir / "values-preview.yaml").read_text())
+          deep_merge(values, preview)
+          deep_merge(values, {
+              "api": {
+                  "image": "ghcr.io/nawhas/api",
+                  "tag": image_tag,
+                  "env": {
+                      "APP_DOMAIN": web_domain,
+                      "SESSION_COOKIE_PREFIX": f"pr_{pr_num}_",
+                  },
+              },
+              "web": {
+                  "image": "ghcr.io/nawhas/web",
+                  "tag": image_tag,
+                  "env": {
+                      "API_BASE_URL": f"https://{api_domain}/",
+                      "APP_DOMAIN": f"https://{web_domain}",
+                      "SEARCH_HOST": f"https://{search_domain}",
+                  },
+              },
+              "gateway": {
+                  "webHost": web_domain,
+                  "apiHost": api_domain,
+                  "searchHost": search_domain,
+              },
+          })
+
+          (chart_dir / "values.yaml").write_text(yaml.safe_dump(values, sort_keys=False))
+          PY
+
+          mkdir -p "${tmp_dir}/out"
+          helm package "${tmp_dir}/nawhas" \
+            --version "${chart_version}" \
+            --app-version "${image_tag}" \
+            -d "${tmp_dir}/out"
+
+          printf '%s' "${GITHUB_TOKEN}" | helm registry login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          helm push "${tmp_dir}/out/nawhas-${chart_version}.tgz" oci://ghcr.io/nawhas/charts
+
+          echo "web-url=https://${web_domain}" >> "${GITHUB_OUTPUT}"
+          echo "Published oci://ghcr.io/nawhas/charts/nawhas:${chart_version}"
 
   ################################################################
   # Notify Build Status

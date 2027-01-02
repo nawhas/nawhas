@@ -64,6 +64,8 @@ postgres:
   persistence:
     storageClassName: nfs-client
     size: 10Gi
+    deleteOnUninstall: false
+    includeChartLabelOnPvc: true
   backup:
     enabled: true
     schedule: "30 3 * * *"

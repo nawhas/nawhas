@@ -74,11 +74,11 @@ spec:
                   value: {{ join " " .Values.postgres.databases | quote }}
                 - name: BACKUP_RETENTION_DAYS
                   value: {{ .Values.postgres.backup.retentionDays | quote }}
-                {{- if .Values.postgres.sealedEnv }}
+                {{- if or .Values.postgres.sealedEnv .Values.postgres.existingSecret }}
                 - name: PGPASSWORD
                   valueFrom:
                     secretKeyRef:
-                      name: postgres-env
+                      name: {{ .Values.postgres.existingSecret | default "postgres-env" | quote }}
                       key: POSTGRES_PASSWORD
                 {{- end }}
               volumeMounts:
@@ -116,16 +116,16 @@ spec:
                   value: {{ .Values.postgres.backup.offsite.bucket | quote }}
                 - name: R2_PREFIX
                   value: {{ .Values.postgres.backup.offsite.prefix | quote }}
-                {{- if .Values.postgres.backup.offsite.sealedEnv }}
+                {{- if or .Values.postgres.backup.offsite.sealedEnv .Values.postgres.backup.offsite.existingSecret }}
                 - name: RCLONE_CONFIG_R2_ACCESS_KEY_ID
                   valueFrom:
                     secretKeyRef:
-                      name: postgres-backup-r2
+                      name: {{ .Values.postgres.backup.offsite.existingSecret | default "postgres-backup-r2" | quote }}
                       key: R2_ACCESS_KEY_ID
                 - name: RCLONE_CONFIG_R2_SECRET_ACCESS_KEY
                   valueFrom:
                     secretKeyRef:
-                      name: postgres-backup-r2
+                      name: {{ .Values.postgres.backup.offsite.existingSecret | default "postgres-backup-r2" | quote }}
                       key: R2_SECRET_ACCESS_KEY
                 {{- end }}
               volumeMounts:
@@ -180,11 +180,11 @@ spec:
                   value: {{ join " " .Values.postgres.databases | quote }}
                 - name: BACKUP_RETENTION_DAYS
                   value: {{ .Values.postgres.backup.retentionDays | quote }}
-                {{- if .Values.postgres.sealedEnv }}
+                {{- if or .Values.postgres.sealedEnv .Values.postgres.existingSecret }}
                 - name: PGPASSWORD
                   valueFrom:
                     secretKeyRef:
-                      name: postgres-env
+                      name: {{ .Values.postgres.existingSecret | default "postgres-env" | quote }}
                       key: POSTGRES_PASSWORD
                 {{- end }}
               volumeMounts:

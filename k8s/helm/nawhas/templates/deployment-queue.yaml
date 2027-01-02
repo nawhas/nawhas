@@ -6,15 +6,21 @@ metadata:
     {{- include "nawhas.componentLabels" (dict "context" . "component" "queue") | nindent 4 }}
 spec:
   replicas: {{ .Values.queue.replicas }}
+  # Keep a single Horizon events worker running at a time to preserve event ordering.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: queue
       app.kubernetes.io/instance: {{ .Release.Name }}
   template:
     metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmaps.yaml") . | sha256sum }}
       labels:
         {{- include "nawhas.componentLabels" (dict "context" . "component" "queue") | nindent 8 }}
     spec:
+      terminationGracePeriodSeconds: 120
       initContainers:
         - name: init-api
           image: busybox:1.36
@@ -27,14 +33,18 @@ spec:
           image: {{ printf "%s:%s" .Values.api.image .Values.api.tag | quote }}
           imagePullPolicy: IfNotPresent
           command: ['php', 'artisan', 'horizon']
+          lifecycle:
+            preStop:
+              exec:
+                command: ['php', 'artisan', 'horizon:terminate']
           envFrom:
             - configMapRef:
                 name: api-env-config
-            {{- if .Values.api.sealedEnv }}
+            {{- if or .Values.api.sealedEnv .Values.previewSecretSeed .Values.api.existingSecret }}
             - secretRef:
-                name: api-env
+                name: {{ .Values.api.existingSecret | default "api-env" | quote }}
             {{- end }}
-          {{- if .Values.api.sealedGithubPem }}
+          {{- if or .Values.api.sealedGithubPem .Values.api.existingGithubKeySecret }}
           volumeMounts:
             - name: github-key
               mountPath: /var/www/api/storage/secrets
@@ -53,18 +63,18 @@ spec:
           livenessProbe:
             exec:
               command:
-                - php
-                - artisan
-                - healthcheck
+                - sh
+                - -c
+                - pgrep -f 'artisan horizon' >/dev/null
             initialDelaySeconds: 20
             periodSeconds: 15
-            timeoutSeconds: 10
+            timeoutSeconds: 5
             failureThreshold: 3
           resources:
             {{- toYaml .Values.queue.resources | nindent 12 }}
-      {{- if .Values.api.sealedGithubPem }}
+      {{- if or .Values.api.sealedGithubPem .Values.api.existingGithubKeySecret }}
       volumes:
         - name: github-key
           secret:
-            secretName: api-github-key
+            secretName: {{ .Values.api.existingGithubKeySecret | default "api-github-key" | quote }}
       {{- end }}

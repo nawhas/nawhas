@@ -48,6 +48,11 @@ metadata:
 spec:
   serviceName: postgres-headless
   replicas: 1
+  {{- if .Values.postgres.persistence.deleteOnUninstall }}
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Delete
+    whenScaled: Retain
+  {{- end }}
   selector:
     matchLabels:
       app: postgres
@@ -74,10 +79,10 @@ spec:
               value: {{ join " " .Values.postgres.databases | quote }}
             - name: PGDATA
               value: "/var/lib/postgresql/data/pgdata"
-          {{- if .Values.postgres.sealedEnv }}
+          {{- if or .Values.postgres.sealedEnv .Values.previewSecretSeed .Values.postgres.existingSecret }}
           envFrom:
             - secretRef:
-                name: postgres-env
+                name: {{ .Values.postgres.existingSecret | default "postgres-env" | quote }}
           {{- end }}
           volumeMounts:
             - name: postgres-data
@@ -116,7 +121,11 @@ spec:
     - metadata:
         name: postgres-data
         labels:
+          {{- if .Values.postgres.persistence.includeChartLabelOnPvc }}
           {{- include "nawhas.componentLabels" (dict "context" . "component" "postgres") | nindent 10 }}
+          {{- else }}
+          {{- include "nawhas.stableComponentLabels" (dict "context" . "component" "postgres") | nindent 10 }}
+          {{- end }}
       spec:
         accessModes:
           - ReadWriteOnce
