@@ -12,6 +12,14 @@ inputs:
     description: 'Additional tags (e.g. ghcr.io/nawhas/web:staging)'
     required: false
     default: ''
+  git-sha:
+    description: 'Override git SHA used for image version tag'
+    required: false
+    default: ''
+  app-version:
+    description: 'Override APP_VERSION build arg'
+    required: false
+    default: ''
 runs:
   using: "composite"
   steps:
@@ -23,7 +31,7 @@ runs:
         echo "version=${version}" >> "$GITHUB_OUTPUT"
         echo "Version: ${version}"
       env:
-        SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        SHA: ${{ inputs.git-sha || github.event.pull_request.head.sha || github.sha }}
         EVENT_PATH: ${{ github.event_path }}
 
     - name: Build Image
@@ -32,7 +40,7 @@ runs:
         password: ${{ inputs.registry-token }}
         push: ${{ inputs.push }}
         build-args: |
-          APP_VERSION=${{ startsWith(github.ref, 'refs/tags') && github.ref_name || steps.environment.outputs.version }}
+          APP_VERSION=${{ inputs.app-version || (startsWith(github.ref, 'refs/tags') && github.ref_name || steps.environment.outputs.version) }}
         context: ./nuxt
         image: ghcr.io/nawhas/web
         tags: |

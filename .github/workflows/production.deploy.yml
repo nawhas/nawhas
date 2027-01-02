@@ -4,11 +4,24 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        type: string
+        required: false
+        description: 'Git tag to build/publish (e.g. v7.2.2). Defaults to latest v* release tag.'
+      skip_build:
+        type: boolean
+        required: false
+        default: false
+        description: 'Skip Docker builds and only package/push the OCI Helm chart for existing GHCR images.'
 
+permissions:
+  contents: read
+  packages: write
 
 concurrency:
-  group: production
-  cancel-in-progress: true
+  group: production-${{ github.event.release.tag_name || inputs.tag || github.ref }}
+  cancel-in-progress: false
 
 jobs:
   # Notify Build Started
@@ -16,103 +29,263 @@ jobs:
     name: Notify Build Started
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Notify Build Started
-        uses: voxmedia/github-action-slack-notify-build@v1
+        uses: ./.github/actions/slack-notify
         with:
           channel: deploys
           status: STARTED
           color: warning
-        env:
-          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          slack-bot-token: ${{ secrets.SLACK_BOT_TOKEN }}
+
   # Setup Job
   setup:
     name: Setup Workflow
     runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v2
-
-      - name: Meta
-        id: meta
-        run: |
-          tag="${REF##*/}"
-          echo "::set-output name=tag::${tag}"
-        env:
-          REF: ${{ github.ref }}
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
+      chart_version: ${{ steps.meta.outputs.chart_version }}
+      source_ref: ${{ steps.meta.outputs.source_ref }}
+      source_sha: ${{ steps.meta.outputs.source_sha }}
+      is_stable: ${{ steps.meta.outputs.is_stable }}
+      api_extra_tags: ${{ steps.meta.outputs.api_extra_tags }}
+      web_extra_tags: ${{ steps.meta.outputs.web_extra_tags }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release metadata
+        id: meta
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          IS_PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          set -euo pipefail
+
+          if [ "${EVENT_NAME}" = "release" ]; then
+            tag="${RELEASE_TAG}"
+          elif [ -n "${INPUT_TAG}" ]; then
+            tag="${INPUT_TAG}"
+          else
+            tag="$(git describe --tags --abbrev=0 --match 'v*')"
+          fi
+
+          if [[ ! "${tag}" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release tag format: ${tag}" >&2
+            exit 1
+          fi
+
+          if ! git rev-parse --verify "refs/tags/${tag}" >/dev/null 2>&1; then
+            echo "Git tag does not exist: refs/tags/${tag}" >&2
+            exit 1
+          fi
+
+          source_ref="refs/tags/${tag}"
+          source_sha="$(git rev-list -n 1 "${source_ref}")"
+          chart_version="${tag#v}"
+
+          is_stable="false"
+          if [ "${IS_PRERELEASE}" != "true" ] && [[ "${chart_version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            is_stable="true"
+          fi
+
+          {
+            echo "tag=${tag}"
+            echo "chart_version=${chart_version}"
+            echo "source_ref=${source_ref}"
+            echo "source_sha=${source_sha}"
+            echo "is_stable=${is_stable}"
+            echo "api_extra_tags<<EOF"
+            echo "ghcr.io/nawhas/api:${tag}"
+            if [ "${is_stable}" = "true" ]; then
+              echo "ghcr.io/nawhas/api:latest"
+            fi
+            echo "EOF"
+            echo "web_extra_tags<<EOF"
+            echo "ghcr.io/nawhas/web:${tag}"
+            if [ "${is_stable}" = "true" ]; then
+              echo "ghcr.io/nawhas/web:latest"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Resolved tag=${tag}, chart_version=${chart_version}, source_sha=${source_sha}, is_stable=${is_stable}"
+
   # Build API Image
   build_api:
     name: Build Production API Image
     needs: [setup]
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.skip_build }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v2
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.setup.outputs.source_ref }}
+
+      - name: Restore composite actions from workflow commit
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          WORKFLOW_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "${WORKFLOW_SHA}"
+          git checkout FETCH_HEAD -- .github/actions
 
       - name: Build
         uses: ./.github/actions/api-build
         with:
-          docker-username: ${{ secrets.DOCKER_USERNAME }}
-          docker-password: ${{ secrets.DOCKER_PASSWORD }}
-          extra-tags: |
-            nawhas/api:latest
-            nawhas/api:${{ needs.setup.outputs.tag }}
+          registry-token: ${{ secrets.GITHUB_TOKEN }}
+          push: 'true'
+          git-sha: ${{ needs.setup.outputs.source_sha }}
+          extra-tags: ${{ needs.setup.outputs.api_extra_tags }}
+
+  # Build Web Image
   build_web:
     name: Build Production Web Image
-    runs-on: ubuntu-latest
     needs: [setup]
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.skip_build }}
+    runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v2
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.setup.outputs.source_ref }}
+
+      - name: Restore composite actions from workflow commit
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          WORKFLOW_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "${WORKFLOW_SHA}"
+          git checkout FETCH_HEAD -- .github/actions
 
       - name: Build
         uses: ./.github/actions/web-build
         with:
-          docker-username: ${{ secrets.DOCKER_USERNAME }}
-          docker-password: ${{ secrets.DOCKER_PASSWORD }}
-          extra-tags: |
-            nawhas/web:latest
-            nawhas/web:${{ needs.setup.outputs.tag }}
-  # Deploy Production Environment
-  deploy:
-    name: Deploy Production Environment
+          registry-token: ${{ secrets.GITHUB_TOKEN }}
+          push: 'true'
+          git-sha: ${{ needs.setup.outputs.source_sha }}
+          app-version: ${{ needs.setup.outputs.tag }}
+          extra-tags: ${{ needs.setup.outputs.web_extra_tags }}
+
+  # Publish OCI Helm Chart (consumed by Flux)
+  publish_chart:
+    name: Publish Release Chart
+    needs: [setup, build_api, build_web]
+    if: ${{ always() && needs.setup.result == 'success' && (needs.build_api.result == 'success' || needs.build_api.result == 'skipped') && (needs.build_web.result == 'success' || needs.build_web.result == 'skipped') }}
     runs-on: ubuntu-latest
-    needs: [build_api, build_web, setup]
+    outputs:
+      chart_ref: ${{ steps.publish.outputs.chart-ref }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v2
+        uses: actions/checkout@v4
 
-      - name: Deploy
-        uses: ./.github/actions/deploy
-        with:
-          token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          environment: production
-          secret-key: ${{ secrets.GPG_KEY }}
-          namespace: default
-          tag: ${{ needs.setup.outputs.tag }}
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+
+      - name: Package and push release OCI chart to GHCR
+        id: publish
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          TAG: ${{ needs.setup.outputs.tag }}
+          CHART_VERSION: ${{ needs.setup.outputs.chart_version }}
+          SOURCE_SHA: ${{ needs.setup.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+
+          printf '%s' "${GITHUB_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          docker buildx imagetools inspect "ghcr.io/nawhas/api:${TAG}" >/dev/null
+          docker buildx imagetools inspect "ghcr.io/nawhas/web:${TAG}" >/dev/null
+
+          if ! python3 -c "import yaml" >/dev/null 2>&1; then
+            pip3 install --quiet pyyaml
+          fi
+
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "${tmp_dir}"' EXIT
+          cp -r k8s/helm/nawhas "${tmp_dir}/nawhas"
+
+          python3 - "${tmp_dir}/nawhas" "${TAG}" <<'PY'
+          import sys, yaml
+          from pathlib import Path
+
+          chart_dir = Path(sys.argv[1])
+          tag = sys.argv[2]
+
+          values_path = chart_dir / "values.yaml"
+          values = yaml.safe_load(values_path.read_text())
+          values.setdefault("api", {})["image"] = "ghcr.io/nawhas/api"
+          values["api"]["tag"] = tag
+          values.setdefault("web", {})["image"] = "ghcr.io/nawhas/web"
+          values["web"]["tag"] = tag
+
+          values_path.write_text(yaml.safe_dump(values, sort_keys=False))
+          PY
+
+          mkdir -p "${tmp_dir}/out"
+          helm package "${tmp_dir}/nawhas" \
+            --version "${CHART_VERSION}" \
+            --app-version "${TAG}" \
+            -d "${tmp_dir}/out"
+
+          printf '%s' "${GITHUB_TOKEN}" | helm registry login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          helm push "${tmp_dir}/out/nawhas-${CHART_VERSION}.tgz" oci://ghcr.io/nawhas/charts
+
+          chart_ref="oci://ghcr.io/nawhas/charts/nawhas:${CHART_VERSION}"
+          echo "chart-ref=${chart_ref}" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Published Release Chart"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Release Tag | \`${TAG}\` |"
+            echo "| Source Commit | \`${SOURCE_SHA::8}\` |"
+            echo "| API Image | \`ghcr.io/nawhas/api:${TAG}\` |"
+            echo "| Web Image | \`ghcr.io/nawhas/web:${TAG}\` |"
+            echo "| OCI Chart | \`${chart_ref}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "Published ${chart_ref}"
+
   # Notify Build Status
-  notify_failure:
+  notify_status:
     name: Notify Build Status
     runs-on: ubuntu-latest
-    needs: [build_api, build_web, deploy]
+    needs: [setup, build_api, build_web, publish_chart]
     if: always()
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Notify Build Success
-        uses: voxmedia/github-action-slack-notify-build@v1
-        if: needs.build_api.result == 'success' && needs.build_web.result == 'success' && needs.deploy.result == 'success'
+        uses: ./.github/actions/slack-notify
+        if: ${{ needs.setup.result == 'success' && (needs.build_api.result == 'success' || needs.build_api.result == 'skipped') && (needs.build_web.result == 'success' || needs.build_web.result == 'skipped') && needs.publish_chart.result == 'success' }}
         with:
           channel: deploys
           status: SUCCESS
           color: good
-        env:
-          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          slack-bot-token: ${{ secrets.SLACK_BOT_TOKEN }}
+          details: "Release: `${{ needs.setup.outputs.tag }}` | Chart: `${{ needs.publish_chart.outputs.chart_ref }}`"
+
       - name: Notify Build Failure
-        uses: voxmedia/github-action-slack-notify-build@v1
-        if: needs.build_api.result == 'failure' || needs.build_web.result == 'failure' || needs.deploy.result == 'failure'
+        uses: ./.github/actions/slack-notify
+        if: ${{ needs.setup.result == 'failure' || needs.build_api.result == 'failure' || needs.build_web.result == 'failure' || needs.publish_chart.result == 'failure' }}
         with:
           channel: deploys
           status: FAILED
           color: danger
-        env:
-          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          slack-bot-token: ${{ secrets.SLACK_BOT_TOKEN }}
