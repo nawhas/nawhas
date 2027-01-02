@@ -1,0 +1,138 @@
+# Staging values for Nawhas.com on talos-cluster (stg-nawhas).
+# Staging Deploy deep-merges this file into the staging OCI chart's values.yaml.
+# Throwaway credentials are derived deterministically from cluster-side
+# SealedSecret/nawhas-staging-seed via previewSecretSeed (HelmRelease valuesFrom).
+api:
+  image: ghcr.io/nawhas/api
+  replicas: 1
+  waitForSearch: false
+  env:
+    APP_ENV: staging
+    APP_DEBUG: "true"
+    APP_DOMAIN: staging.nawhas.com
+    SESSION_COOKIE_PREFIX: stg_
+    DB_HOST: postgres
+    DB_PORT: "5432"
+    DB_USERNAME: nawhas
+    DB_DATABASE: staging_nawhas_data
+    DATA_DB_DATABASE: staging_nawhas_data
+    EVENTS_DB_DATABASE: staging_nawhas_events
+    REDIS_HOST: cache
+    REDIS_PORT: "6379"
+    CACHE_DRIVER: redis
+    SESSION_DRIVER: redis
+    QUEUE_CONNECTION: redis
+    SCOUT_DRIVER: meilisearch
+    MEILISEARCH_HOST: http://search:7700
+    FILESYSTEM_DRIVER: spaces
+    FILESYSTEM_CLOUD: spaces
+    DO_SPACES_ENDPOINT: https://53752aef9af0b5742dd785f7fabe4eef.r2.cloudflarestorage.com
+    DO_SPACES_REGION: auto
+    DO_SPACES_BUCKET: nawhas-media
+    DO_SPACES_CDN_URL: https://cdn2.nawhas.com
+    DO_SPACES_KEY: staging-readonly
+    DO_SPACES_SECRET: staging-readonly
+    MAIL_MAILER: log
+    GITHUB_ENABLED: "false"
+    TELESCOPE_ENABLED: "true"
+  resources:
+    requests:
+      cpu: 50m
+      memory: 192Mi
+    limits:
+      memory: 768Mi
+
+apiNginx:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+
+queue:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 192Mi
+    limits:
+      memory: 768Mi
+
+web:
+  image: ghcr.io/nawhas/web
+  replicas: 1
+  env:
+    APP_ENV: staging
+    API_BASE_URL: https://api.staging.nawhas.com/
+    SERVER_API_BASE_URL: http://api-nginx:80/
+    APP_DOMAIN: https://staging.nawhas.com
+    SEARCH_HOST: https://search.staging.nawhas.com
+  resources:
+    requests:
+      cpu: 50m
+      memory: 192Mi
+    limits:
+      memory: 768Mi
+
+cache:
+  resources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+
+search:
+  env:
+    MEILI_ENV: development
+  persistence:
+    storageClassName: nfs-client
+    size: 1Gi
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+postgres:
+  enabled: true
+  user: nawhas
+  databases:
+    - staging_nawhas_data
+    - staging_nawhas_events
+  persistence:
+    storageClassName: nfs-client
+    size: 5Gi
+    deleteOnUninstall: false
+    includeChartLabelOnPvc: false
+  backup:
+    enabled: false
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+gateway:
+  enabled: true
+  clusterIssuer: letsencrypt-dns01-prod
+  webHost: staging.nawhas.com
+  apiHost: api.staging.nawhas.com
+  searchHost: search.staging.nawhas.com
+  # DNS-only so 2-level api.staging.nawhas.com and search.staging.nawhas.com avoid
+  # Cloudflare Free's 1-level Universal SSL proxy limit.
+  webAnnotations:
+    cloudflare.com/dns-enabled: "true"
+    external-dns.alpha.kubernetes.io/cloudflare-proxied: "false"
+  apiAnnotations:
+    cloudflare.com/dns-enabled: "true"
+    external-dns.alpha.kubernetes.io/cloudflare-proxied: "false"
+  searchAnnotations:
+    cloudflare.com/dns-enabled: "true"
+    external-dns.alpha.kubernetes.io/cloudflare-proxied: "false"
+  wwwRedirect:
+    enabled: false
