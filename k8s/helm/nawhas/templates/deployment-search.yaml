@@ -46,6 +46,8 @@ spec:
       app.kubernetes.io/instance: {{ .Release.Name }}
   template:
     metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmaps.yaml") . | sha256sum }}
       labels:
         {{- include "nawhas.componentLabels" (dict "context" . "component" "search") | nindent 8 }}
     spec:
@@ -60,9 +62,9 @@ spec:
           envFrom:
             - configMapRef:
                 name: search-env-config
-            {{- if .Values.search.sealedEnv }}
+            {{- if or .Values.search.sealedEnv .Values.previewSecretSeed .Values.search.existingSecret }}
             - secretRef:
-                name: search-env
+                name: {{ .Values.search.existingSecret | default "search-env" | quote }}
             {{- end }}
           volumeMounts:
             - name: search-data

@@ -2,7 +2,7 @@
 # Hostnames, image tags, and strictly scoped SealedSecrets are passed by
 # .github/actions/argocd-deploy via ArgoCD --helm-set-string parameters.
 api:
-  image: nawhas/api
+  image: ghcr.io/nawhas/api
   replicas: 1
   waitForSearch: true
   env:
@@ -58,7 +58,7 @@ queue:
       memory: 768Mi
 
 web:
-  image: nawhas/web
+  image: ghcr.io/nawhas/web
   replicas: 1
   env:
     APP_ENV: integration
@@ -100,6 +100,7 @@ postgres:
   persistence:
     storageClassName: nfs-client-ephemeral
     size: 1Gi
+    deleteOnUninstall: true
   backup:
     enabled: false
   resources:

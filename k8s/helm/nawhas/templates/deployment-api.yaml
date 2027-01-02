@@ -29,6 +29,8 @@ spec:
       app.kubernetes.io/instance: {{ .Release.Name }}
   template:
     metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmaps.yaml") . | sha256sum }}
       labels:
         {{- include "nawhas.componentLabels" (dict "context" . "component" "api") | nindent 8 }}
     spec:
@@ -56,11 +58,11 @@ spec:
           envFrom:
             - configMapRef:
                 name: api-env-config
-            {{- if .Values.api.sealedEnv }}
+            {{- if or .Values.api.sealedEnv .Values.previewSecretSeed .Values.api.existingSecret }}
             - secretRef:
-                name: api-env
+                name: {{ .Values.api.existingSecret | default "api-env" | quote }}
             {{- end }}
-          {{- if .Values.api.sealedGithubPem }}
+          {{- if or .Values.api.sealedGithubPem .Values.api.existingGithubKeySecret }}
           volumeMounts:
             - name: github-key
               mountPath: /var/www/api/storage/secrets
@@ -77,11 +79,11 @@ spec:
           envFrom:
             - configMapRef:
                 name: api-env-config
-            {{- if .Values.api.sealedEnv }}
+            {{- if or .Values.api.sealedEnv .Values.previewSecretSeed .Values.api.existingSecret }}
             - secretRef:
-                name: api-env
+                name: {{ .Values.api.existingSecret | default "api-env" | quote }}
             {{- end }}
-          {{- if .Values.api.sealedGithubPem }}
+          {{- if or .Values.api.sealedGithubPem .Values.api.existingGithubKeySecret }}
           volumeMounts:
             - name: github-key
               mountPath: /var/www/api/storage/secrets
@@ -98,20 +100,17 @@ spec:
             timeoutSeconds: 10
             failureThreshold: 3
           livenessProbe:
-            exec:
-              command:
-                - php
-                - artisan
-                - healthcheck
+            tcpSocket:
+              port: php
             initialDelaySeconds: 15
             periodSeconds: 15
-            timeoutSeconds: 10
+            timeoutSeconds: 5
             failureThreshold: 3
           resources:
             {{- toYaml .Values.api.resources | nindent 12 }}
-      {{- if .Values.api.sealedGithubPem }}
+      {{- if or .Values.api.sealedGithubPem .Values.api.existingGithubKeySecret }}
       volumes:
         - name: github-key
           secret:
-            secretName: api-github-key
+            secretName: {{ .Values.api.existingGithubKeySecret | default "api-github-key" | quote }}
       {{- end }}
