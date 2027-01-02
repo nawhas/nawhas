@@ -8,6 +8,7 @@ on:
 permissions:
   contents: read
   pull-requests: write
+  packages: write
 
 concurrency:
   group: ci-${{ github.head_ref || github.ref }}
@@ -49,18 +50,18 @@ jobs:
           if [ -n "$pr_num" ]; then
             {
               echo "api_extra_tags<<EOF"
-              echo "nawhas/api:pr-${pr_num}"
-              echo "nawhas/api:pr-${pr_num}-${short_sha}"
+              echo "ghcr.io/nawhas/api:pr-${pr_num}"
+              echo "ghcr.io/nawhas/api:pr-${pr_num}-${short_sha}"
               echo "EOF"
               echo "web_extra_tags<<EOF"
-              echo "nawhas/web:pr-${pr_num}"
-              echo "nawhas/web:pr-${pr_num}-${short_sha}"
+              echo "ghcr.io/nawhas/web:pr-${pr_num}"
+              echo "ghcr.io/nawhas/web:pr-${pr_num}-${short_sha}"
               echo "EOF"
             } >> "$GITHUB_OUTPUT"
           fi
         env:
           EVENT_NUMBER: ${{ github.event.number }}
-          SHA: ${{ github.sha }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     outputs:
       pr_num: ${{ steps.environment.outputs.pr_num }}
       short_sha: ${{ steps.environment.outputs.short_sha }}
@@ -79,8 +80,8 @@ jobs:
       - name: Build
         uses: ./.github/actions/api-build
         with:
-          docker-username: ${{ secrets.DOCKER_USERNAME }}
-          docker-password: ${{ secrets.DOCKER_PASSWORD }}
+          registry-token: ${{ secrets.GITHUB_TOKEN }}
+          push: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
           extra-tags: ${{ needs.setup.outputs.api_extra_tags }}
 
   # Lint Web App
@@ -106,8 +107,8 @@ jobs:
       - name: Build
         uses: ./.github/actions/web-build
         with:
-          docker-username: ${{ secrets.DOCKER_USERNAME }}
-          docker-password: ${{ secrets.DOCKER_PASSWORD }}
+          registry-token: ${{ secrets.GITHUB_TOKEN }}
+          push: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
           extra-tags: ${{ needs.setup.outputs.web_extra_tags }}
 
   test_api:
@@ -120,6 +121,8 @@ jobs:
 
       - name: Build Test API Image
         uses: ./.github/actions/api-build-test
+        with:
+          registry-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run PHPStan
         shell: bash
@@ -163,6 +166,8 @@ jobs:
 
       - name: Build Test API Image
         uses: ./.github/actions/api-build-test
+        with:
+          registry-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Pull Services
         run: |
