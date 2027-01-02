@@ -1,11 +1,15 @@
 # Production values for Nawhas.com on Envoy Gateway + dedicated PostgreSQL 15.
-# Secret values (APP_KEY, DB/Meilisearch credentials, Spaces keys, SendGrid SMTP,
-# GitHub App private key, Sentry DSNs) are injected as strict SealedSecrets via
-# k8s/argocd/production.yaml.
+# Production Deploy deep-merges this file into the release OCI chart's values.yaml.
+# Secret values (APP_KEY, DB/Meilisearch credentials, R2 keys, SendGrid SMTP,
+# GitHub App private key, Sentry DSNs) live as strict SealedSecrets in
+# cititech-tech/k8s-cluster (flux/apps/nawhas/production/secrets/) and are
+# referenced here via existingSecret.
 api:
-  image: nawhas/api
+  image: ghcr.io/nawhas/api
   tag: v7.2.2
   replicas: 1
+  existingSecret: api-env
+  existingGithubKeySecret: api-github-key
   env:
     APP_ENV: production
     APP_DOMAIN: nawhas.com
@@ -38,9 +42,10 @@ api:
     TELESCOPE_ENABLED: "false"
 
 web:
-  image: nawhas/web
+  image: ghcr.io/nawhas/web
   tag: v7.2.2
   replicas: 1
+  existingSecret: web-env
   env:
     APP_ENV: production
     API_BASE_URL: https://api.nawhas.com/
@@ -49,6 +54,7 @@ web:
     SEARCH_HOST: https://search.nawhas.com
 
 search:
+  existingSecret: search-env
   env:
     MEILI_ENV: production
   persistence:
@@ -58,6 +64,7 @@ search:
 postgres:
   enabled: true
   user: nawhas
+  existingSecret: postgres-env
   databases:
     - production_nawhas_data
     - production_nawhas_events
@@ -65,7 +72,7 @@ postgres:
     storageClassName: nfs-client
     size: 10Gi
     deleteOnUninstall: false
-    includeChartLabelOnPvc: true
+    includeChartLabelOnPvc: false
   backup:
     enabled: true
     schedule: "30 3 * * *"
@@ -79,6 +86,7 @@ postgres:
       endpoint: https://53752aef9af0b5742dd785f7fabe4eef.r2.cloudflarestorage.com
       bucket: nawhas-backups
       prefix: prod-nawhas
+      existingSecret: postgres-backup-r2
 
 gateway:
   enabled: true
