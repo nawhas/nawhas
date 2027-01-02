@@ -4,8 +4,11 @@ on:
   push:
     branches:
       - master
-      # TODO - remove
-      - k8s-improvements-integration
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
 
 concurrency:
   group: staging
@@ -17,108 +20,203 @@ jobs:
     name: Notify Build Started
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Notify Build Started
-        uses: voxmedia/github-action-slack-notify-build@v1
+        uses: ./.github/actions/slack-notify
         with:
           channel: deploys
           status: STARTED
           color: warning
-        env:
-          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          slack-bot-token: ${{ secrets.SLACK_BOT_TOKEN }}
+
   # Setup Job
   setup:
     name: Setup Workflow
     runs-on: ubuntu-latest
+    outputs:
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+      chart_version: ${{ steps.meta.outputs.chart_version }}
+      api_extra_tags: ${{ steps.meta.outputs.api_extra_tags }}
+      web_extra_tags: ${{ steps.meta.outputs.web_extra_tags }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v2
-
-      - name: Meta
+      - name: Resolve staging metadata
         id: meta
-        run: |
-          tag="dev-${SHA::8}"
-          echo "::set-output name=tag::${tag}"
+        shell: bash
         env:
           SHA: ${{ github.sha }}
-    outputs:
-      tag: ${{ steps.meta.outputs.tag }}
-  # Build API Image
-  build_api:
-    name: Build Staging API Image
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v2
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          short_sha="${SHA::8}"
+          image_tag="dev-${short_sha}"
+          chart_version="0.0.0-staging.${RUN_NUMBER}"
+          {
+            echo "short_sha=${short_sha}"
+            echo "image_tag=${image_tag}"
+            echo "chart_version=${chart_version}"
+            echo "api_extra_tags=ghcr.io/nawhas/api:staging"
+            echo "web_extra_tags=ghcr.io/nawhas/web:staging"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved image_tag=${image_tag}, chart_version=${chart_version}"
 
-      - name: Build
-        uses: ./.github/actions/api-build
-        with:
-          docker-username: ${{ secrets.DOCKER_USERNAME }}
-          docker-password: ${{ secrets.DOCKER_PASSWORD }}
-          extra-tags: nawhas/api:staging
   # Lint Web App
   lint_web:
     name: Lint Web App for Staging
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v2
+        uses: actions/checkout@v4
 
       - name: Lint
         uses: ./.github/actions/web-lint
+
+  # Build API Image
+  build_api:
+    name: Build Staging API Image
+    runs-on: ubuntu-latest
+    needs: [setup]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build
+        uses: ./.github/actions/api-build
+        with:
+          registry-token: ${{ secrets.GITHUB_TOKEN }}
+          push: 'true'
+          extra-tags: ${{ needs.setup.outputs.api_extra_tags }}
+
   # Build Web Image
   build_web:
     name: Build Staging Web Image
     runs-on: ubuntu-latest
+    needs: [setup]
     steps:
       - name: Checkout
-        uses: actions/checkout@v2
+        uses: actions/checkout@v4
 
       - name: Build
         uses: ./.github/actions/web-build
         with:
-          docker-username: ${{ secrets.DOCKER_USERNAME }}
-          docker-password: ${{ secrets.DOCKER_PASSWORD }}
-          extra-tags: nawhas/web:staging
-  # Deploy Staging Environment
-  deploy:
-    name: Deploy Staging Environment
+          registry-token: ${{ secrets.GITHUB_TOKEN }}
+          push: 'true'
+          extra-tags: ${{ needs.setup.outputs.web_extra_tags }}
+
+  # Publish Staging OCI Helm Chart (reconciled by Flux)
+  publish_chart:
+    name: Publish Staging Chart
     runs-on: ubuntu-latest
-    needs: [build_api, lint_web, build_web, setup]
+    needs: [setup, lint_web, build_api, build_web]
+    outputs:
+      chart_ref: ${{ steps.publish.outputs.chart-ref }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v2
+        uses: actions/checkout@v4
 
-      - name: Deploy
-        uses: ./.github/actions/deploy
-        with:
-          token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          environment: staging
-          secret-key: ${{ secrets.GPG_KEY }}
-          namespace: stg
-          tag: ${{ needs.setup.outputs.tag }}
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+
+      - name: Package and push staging OCI chart to GHCR
+        id: publish
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          IMAGE_TAG: ${{ needs.setup.outputs.image_tag }}
+          CHART_VERSION: ${{ needs.setup.outputs.chart_version }}
+          SHORT_SHA: ${{ needs.setup.outputs.short_sha }}
+        run: |
+          set -euo pipefail
+
+          if ! python3 -c "import yaml" >/dev/null 2>&1; then
+            pip3 install --quiet pyyaml
+          fi
+
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "${tmp_dir}"' EXIT
+          cp -r k8s/helm/nawhas "${tmp_dir}/nawhas"
+
+          python3 - "${tmp_dir}/nawhas" "${IMAGE_TAG}" <<'PY'
+          import sys, yaml
+          from pathlib import Path
+
+          chart_dir = Path(sys.argv[1])
+          image_tag = sys.argv[2]
+
+          def deep_merge(base, override):
+              for k, v in override.items():
+                  if isinstance(v, dict) and isinstance(base.get(k), dict):
+                      deep_merge(base[k], v)
+                  else:
+                      base[k] = v
+              return base
+
+          values_path = chart_dir / "values.yaml"
+          values = yaml.safe_load(values_path.read_text())
+          staging = yaml.safe_load((chart_dir / "values-staging.yaml").read_text())
+          deep_merge(values, staging)
+          deep_merge(values, {
+              "api": {"image": "ghcr.io/nawhas/api", "tag": image_tag},
+              "web": {"image": "ghcr.io/nawhas/web", "tag": image_tag},
+          })
+
+          values_path.write_text(yaml.safe_dump(values, sort_keys=False))
+          PY
+
+          mkdir -p "${tmp_dir}/out"
+          helm package "${tmp_dir}/nawhas" \
+            --version "${CHART_VERSION}" \
+            --app-version "${IMAGE_TAG}" \
+            -d "${tmp_dir}/out"
+
+          printf '%s' "${GITHUB_TOKEN}" | helm registry login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          helm push "${tmp_dir}/out/nawhas-${CHART_VERSION}.tgz" oci://ghcr.io/nawhas/charts
+
+          chart_ref="oci://ghcr.io/nawhas/charts/nawhas:${CHART_VERSION}"
+          echo "chart-ref=${chart_ref}" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Published Staging Chart"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Commit | \`${SHORT_SHA}\` |"
+            echo "| API Image | \`ghcr.io/nawhas/api:${IMAGE_TAG}\` |"
+            echo "| Web Image | \`ghcr.io/nawhas/web:${IMAGE_TAG}\` |"
+            echo "| OCI Chart | \`${chart_ref}\` |"
+            echo "| Staging URL | https://staging.nawhas.com |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "Published ${chart_ref}"
+
   # Notify Build Status
-  notify_failure:
+  notify_status:
     name: Notify Build Status
     runs-on: ubuntu-latest
-    needs: [build_api, build_web, deploy]
+    needs: [setup, lint_web, build_api, build_web, publish_chart]
     if: always()
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Notify Build Success
-        uses: voxmedia/github-action-slack-notify-build@v1
-        if: needs.build_api.result == 'success' && needs.build_web.result == 'success' && needs.deploy.result == 'success'
+        uses: ./.github/actions/slack-notify
+        if: needs.setup.result == 'success' && needs.lint_web.result == 'success' && needs.build_api.result == 'success' && needs.build_web.result == 'success' && needs.publish_chart.result == 'success'
         with:
           channel: deploys
           status: SUCCESS
           color: good
-        env:
-          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          slack-bot-token: ${{ secrets.SLACK_BOT_TOKEN }}
+          details: "Staging: <https://staging.nawhas.com|https://staging.nawhas.com> | Chart: `${{ needs.publish_chart.outputs.chart_ref }}`"
+
       - name: Notify Build Failure
-        uses: voxmedia/github-action-slack-notify-build@v1
-        if: needs.build_api.result == 'failure' || needs.build_web.result == 'failure' || needs.deploy.result == 'failure'
+        uses: ./.github/actions/slack-notify
+        if: needs.setup.result == 'failure' || needs.lint_web.result == 'failure' || needs.build_api.result == 'failure' || needs.build_web.result == 'failure' || needs.publish_chart.result == 'failure'
         with:
           channel: deploys
           status: FAILED
           color: danger
-        env:
-          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          slack-bot-token: ${{ secrets.SLACK_BOT_TOKEN }}
